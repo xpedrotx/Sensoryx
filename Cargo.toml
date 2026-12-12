@@ -1,6 +1,6 @@
 [package]
 name = "sensoryx"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 description = "Monitor leve de bateria de periféricos, FPS e temperaturas para a barra de tarefas do Windows"
