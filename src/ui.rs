@@ -1,7 +1,7 @@
 //! Janela sobreposta à barra de tarefas (alfa por pixel) + ícone na bandeja.
 //! Tudo em GDI/Win32 puro: sem framework de UI, sem threads extras.
 
-use std::{cell::RefCell, ffi::c_void, mem::size_of, ptr::null_mut};
+use std::{cell::RefCell, ffi::c_void, mem::size_of};
 use crate::panel::{BarItem, MetricIcon};
 use crate::settings::{Corner, Settings};
 
@@ -259,7 +259,7 @@ unsafe fn show_menu(hwnd: HWND) {
 }
 
 /// Abre a tela de configurações em outro processo (herda a elevação, então não pede UAC).
-fn open_settings() {
+pub fn open_settings() {
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::process::Command::new(exe).arg("--settings").spawn();
     }
@@ -303,29 +303,34 @@ unsafe fn tick(hwnd: HWND) {
         return;
     };
 
-    let light_text = !taskbar_is_light();
     draw_bar(hwnd, &r, &cfg, anim);
     refresh_panel();
 
-    // Ícone da bandeja: temperatura da CPU (ou GPU se não houver).
-    let text = r.cpu.or(r.gpu).map_or("--".into(), |t| cfg.temp(t).to_string());
-    if !tray_added || last_text.as_deref() != Some(&text) {
-        if let Some(canvas) = Canvas::draw(&[text.clone()], 27, 700, (0, 0), Some((32, 32)), light_text, false) {
-            if let Some(icon) = canvas.to_icon() {
-                let nid = tray_data(hwnd, Some(icon), "Sensoryx");
-                let ok = Shell_NotifyIconW(if tray_added { NIM_MODIFY } else { NIM_ADD }, &nid).as_bool();
-                let _ = DestroyIcon(icon);
-                APP.with(|a| {
-                    if let Ok(mut g) = a.try_borrow_mut() {
-                        if let Some(app) = g.as_mut() {
-                            app.tray_added = ok;
-                            app.tray_text = Some(text);
-                        }
+    // Ícone da bandeja: o logo do Sensoryx. As temperaturas ficam na dica (ao passar o mouse).
+    let tip = format!("Sensoryx\nCPU {} · GPU {}", temp(r.cpu, &cfg), temp(r.gpu, &cfg));
+    if !tray_added || last_text.as_deref() != Some(&tip) {
+        if let Some(icon) = tray_logo() {
+            let nid = tray_data(hwnd, Some(icon), &tip);
+            let ok = Shell_NotifyIconW(if tray_added { NIM_MODIFY } else { NIM_ADD }, &nid).as_bool();
+            let _ = DestroyIcon(icon);
+            APP.with(|a| {
+                if let Ok(mut g) = a.try_borrow_mut() {
+                    if let Some(app) = g.as_mut() {
+                        app.tray_added = ok;
+                        app.tray_text = Some(tip);
                     }
-                });
-            }
+                }
+            });
         }
     }
+}
+
+/// Logo do Sensoryx (recurso de ícone 1 do executável) no tamanho de ícone pequeno do sistema.
+unsafe fn tray_logo() -> Option<HICON> {
+    let hinst = HINSTANCE(GetModuleHandleW(None).ok()?.0);
+    let px = GetSystemMetrics(SM_CXSMICON).max(16);
+    let h = LoadImageW(Some(hinst), PCWSTR(1 as *const u16), IMAGE_ICON, px, px, LR_DEFAULTCOLOR).ok()?;
+    Some(HICON(h.0))
 }
 
 /// Monta as linhas da barra conforme o que o usuário escolheu mostrar.
@@ -656,121 +661,6 @@ pub(crate) struct Canvas {
     pub(crate) old: HGDIOBJ,
     pub(crate) w: i32,
     pub(crate) h: i32,
-}
-
-impl Canvas {
-    /// Desenha `lines`. Com `fixed` o tamanho é fixo e o texto é centralizado (ícone);
-    /// sem ele o bitmap se ajusta ao texto. `premul` = alfa pré-multiplicado (janela em camadas).
-    fn draw(
-        lines: &[String],
-        font_px: i32,
-        weight: i32,
-        pad: (i32, i32),
-        fixed: Option<(i32, i32)>,
-        light_text: bool,
-        premul: bool,
-    ) -> Option<Self> {
-        unsafe {
-            let screen = GetDC(None);
-            let dc = CreateCompatibleDC(Some(screen));
-            let font = CreateFontW(
-                -font_px,
-                0,
-                0,
-                0,
-                weight,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS,
-                ANTIALIASED_QUALITY,
-                0,
-                w!("Segoe UI"),
-            );
-            let old_font = SelectObject(dc, font.into());
-
-            let wide: Vec<Vec<u16>> = lines.iter().map(|l| l.encode_utf16().collect()).collect();
-            let (mut max_w, mut line_h) = (0, 0);
-            for l in &wide {
-                let mut sz = SIZE::default();
-                let _ = GetTextExtentPoint32W(dc, l, &mut sz);
-                max_w = max_w.max(sz.cx);
-                line_h = line_h.max(sz.cy);
-            }
-            let total_h = line_h * lines.len() as i32;
-            let (w, h) = fixed.unwrap_or((max_w + 2 * pad.0, total_h + 2 * pad.1));
-
-            let bmi = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: w,
-                    biHeight: -h,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            let mut bits: *mut c_void = null_mut();
-            let Ok(bmp) = CreateDIBSection(Some(screen), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
-                SelectObject(dc, old_font);
-                let _ = DeleteObject(font.into());
-                let _ = DeleteDC(dc);
-                ReleaseDC(None, screen);
-                return None;
-            };
-            let old = SelectObject(dc, bmp.into());
-
-            // Texto branco sobre fundo preto: o brilho vira a cobertura (alfa).
-            SetBkMode(dc, TRANSPARENT);
-            SetTextColor(dc, COLORREF(0x00FF_FFFF));
-            let mut y = if fixed.is_some() { (h - total_h) / 2 } else { pad.1 };
-            for l in &wide {
-                let x = if fixed.is_some() {
-                    let mut sz = SIZE::default();
-                    let _ = GetTextExtentPoint32W(dc, l, &mut sz);
-                    (w - sz.cx) / 2
-                } else {
-                    pad.0
-                };
-                let _ = TextOutW(dc, x, y, l);
-                y += line_h;
-            }
-            let _ = GdiFlush();
-
-            let (tr, tg, tb): (u32, u32, u32) = if light_text { (0xF2, 0xF2, 0xF2) } else { (0x20, 0x20, 0x20) };
-            let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
-            for p in px.iter_mut() {
-                let v = *p;
-                let a = ((v >> 16) & 0xFF).max((v >> 8) & 0xFF).max(v & 0xFF);
-                *p = if premul {
-                    (a << 24) | ((tr * a / 255) << 16) | ((tg * a / 255) << 8) | (tb * a / 255)
-                } else {
-                    (a << 24) | (tr << 16) | (tg << 8) | tb
-                };
-            }
-
-            SelectObject(dc, old_font);
-            let _ = DeleteObject(font.into());
-            ReleaseDC(None, screen);
-            Some(Self { dc, bmp, old, w, h })
-        }
-    }
-
-    /// Converte o bitmap em HICON (o chamador destrói com `DestroyIcon`).
-    fn to_icon(&self) -> Option<HICON> {
-        unsafe {
-            SelectObject(self.dc, self.old); // o bitmap não pode estar selecionado num DC
-            let mask = CreateBitmap(self.w, self.h, 1, 1, None);
-            let info = ICONINFO { fIcon: true.into(), xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: self.bmp };
-            let icon = CreateIconIndirect(&info).ok();
-            let _ = DeleteObject(mask.into());
-            icon
-        }
-    }
 }
 
 impl Drop for Canvas {

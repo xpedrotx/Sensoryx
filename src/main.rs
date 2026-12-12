@@ -17,6 +17,22 @@ mod update;
 
 use std::sync::{Arc, Mutex};
 
+/// Garante uma única cópia do app por sessão do Windows. Devolve `true` se já houver outra rodando.
+/// O nome fica reservado enquanto este processo existir (o handle não é fechado de propósito).
+fn another_instance_running() -> bool {
+    use windows::{
+        core::w,
+        Win32::{
+            Foundation::{GetLastError, ERROR_ALREADY_EXISTS},
+            System::Threading::CreateMutexW,
+        },
+    };
+    unsafe {
+        let _ = CreateMutexW(None, false, w!("Local\\SensoryxMainInstance"));
+        GetLastError() == ERROR_ALREADY_EXISTS
+    }
+}
+
 fn main() {
     if std::env::args().any(|a| a == "--settings") {
         settings_ui::run();
@@ -59,6 +75,13 @@ fn main() {
             println!("todos={:?}  barra={:?}", fps::all_fps(), fps::foreground_fps());
         }
         fps::stop();
+        return;
+    }
+
+    // Já está rodando (por exemplo, ao abrir pelo atalho): em vez de criar outra cópia, mostra as configurações
+    // da cópia em execução (se a janela já estiver aberta, ela vem para a frente) e encerra esta.
+    if another_instance_running() {
+        ui::open_settings();
         return;
     }
 
