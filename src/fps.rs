@@ -10,9 +10,13 @@ use std::{
     time::Instant,
 };
 use windows::{
-    core::{GUID, PWSTR},
+    core::{GUID, PCWSTR, PWSTR},
     Win32::{
         Foundation::*,
+        Graphics::Gdi::{
+            EnumDisplaySettingsW, GetMonitorInfoW, MonitorFromWindow, DEVMODEW, ENUM_CURRENT_SETTINGS, MONITORINFO,
+            MONITORINFOEXW, MONITOR_DEFAULTTOPRIMARY,
+        },
         System::Diagnostics::Etw::*,
         UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
     },
@@ -121,15 +125,38 @@ pub fn stop() {
     }
 }
 
-/// Quadros por segundo do processo em primeiro plano (`None` se ele não apresentou quadros).
-pub fn foreground_fps() -> Option<u32> {
+/// Taxa atual. Devolve `(valor, é_taxa_da_tela)`.
+///
+/// 1. Se o app em primeiro plano está apresentando quadros, é o FPS dele.
+/// 2. Senão (por exemplo, no desktop), é a **taxa de atualização da tela** em Hz (ex.: 144). No desktop
+///    parado o Windows não gera quadros novos, mas a tela continua atualizando nessa taxa.
+pub fn foreground_fps() -> Option<(u32, bool)> {
     let pid = unsafe {
         let hwnd = GetForegroundWindow();
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         pid
     };
-    fps_of(pid)
+    if let Some(n) = fps_of(pid) {
+        return Some((n, false));
+    }
+    Some((display_hz().unwrap_or(0), true))
+}
+
+/// Taxa de atualização (Hz) do monitor onde está a janela em primeiro plano.
+pub fn display_hz() -> Option<u32> {
+    unsafe {
+        let mon = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
+        let mut mi = MONITORINFOEXW::default();
+        mi.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        if !GetMonitorInfoW(mon, &mut mi as *mut MONITORINFOEXW as *mut MONITORINFO).as_bool() {
+            return None;
+        }
+        let mut dm = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+        let ok = EnumDisplaySettingsW(PCWSTR(mi.szDevice.as_ptr()), ENUM_CURRENT_SETTINGS, &mut dm).as_bool();
+        // 0 ou 1 significam "taxa padrão do hardware": não é um valor utilizável.
+        (ok && dm.dmDisplayFrequency > 1).then_some(dm.dmDisplayFrequency)
+    }
 }
 
 fn fps_of(pid: u32) -> Option<u32> {

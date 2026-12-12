@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-labelledby="title">
+  <!-- Ícone para tamanhos pequenos (16 a 48 px): o mesmo logo ocupando mais área, sem a borda fina. -->
+  <title id="title">Sensoryx</title>
+  <defs>
+    <linearGradient id="sx-top" gradientUnits="userSpaceOnUse" x1="-18" y1="15.84" x2="52.5" y2="-46.2">
+      <stop offset="0" stop-color="#4CB4E3"/>
+      <stop offset=".074" stop-color="#38C4E7"/>
+      <stop offset=".319" stop-color="#02FDFE"/>
+      <stop offset=".473" stop-color="#29D5ED"/>
+      <stop offset=".656" stop-color="#5F9FD8"/>
+      <stop offset=".816" stop-color="#8E6FC5"/>
+      <stop offset=".928" stop-color="#BD41B3"/>
+      <stop offset="1" stop-color="#D729AC"/>
+    </linearGradient>
+    <linearGradient id="sx-bottom" gradientUnits="userSpaceOnUse" x1="190" y1="169.16" x2="119.5" y2="231.2">
+      <stop offset="0" stop-color="#4CB4E3"/>
+      <stop offset=".074" stop-color="#38C4E7"/>
+      <stop offset=".319" stop-color="#02FDFE"/>
+      <stop offset=".473" stop-color="#29D5ED"/>
+      <stop offset=".656" stop-color="#5F9FD8"/>
+      <stop offset=".816" stop-color="#8E6FC5"/>
+      <stop offset=".928" stop-color="#BD41B3"/>
+      <stop offset="1" stop-color="#D729AC"/>
+    </linearGradient>
+    <radialGradient id="sx-dot" gradientUnits="userSpaceOnUse" cx="86" cy="92.5" r="16" fx="89" fy="89.5">
+      <stop offset="0" stop-color="#00FEFE"/>
+      <stop offset="1" stop-color="#20DBF0"/>
+    </radialGradient>
+  </defs>
+  <rect x="8" y="8" width="496" height="496" rx="104" fill="#1C1B29"/>
+  <g transform="translate(256 256) scale(3.6) translate(-86 -92.5)">
+    <path fill="url(#sx-top)" d="M57 87A20 20 0 0 1 77 67L120 67A23 23 0 0 0 142.94 46L77 46A41 41 0 0 0 36 87Z"/>
+    <path fill="url(#sx-bottom)" d="M115 98A20 20 0 0 1 95 118L52 118A23 23 0 0 0 29.06 139L95 139A41 41 0 0 0 136 98Z"/>
+    <circle cx="86" cy="92.5" r="16" fill="url(#sx-dot)"/>
+  </g>
+</svg>

@@ -5,10 +5,11 @@
 use crate::{autostart, settings, update};
 use std::{path::PathBuf, sync::mpsc};
 use tao::{
-    dpi::LogicalSize,
+    dpi::{LogicalSize, PhysicalSize},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
-    window::WindowBuilder,
+    platform::windows::{IconExtWindows, WindowBuilderExtWindows},
+    window::{Icon, WindowBuilder},
 };
 use windows::{
     core::w,
@@ -16,7 +17,8 @@ use windows::{
         Foundation::{GetLastError, ERROR_ALREADY_EXISTS},
         System::Threading::CreateMutexW,
         UI::WindowsAndMessaging::{
-            FindWindowW, MessageBoxW, SetForegroundWindow, ShowWindow, MB_ICONINFORMATION, MB_OK, SW_RESTORE,
+            FindWindowW, GetSystemMetrics, MessageBoxW, SetForegroundWindow, ShowWindow, MB_ICONINFORMATION, MB_OK,
+            SM_CXICON, SM_CXSMICON, SW_RESTORE,
         },
     },
 };
@@ -75,8 +77,17 @@ pub fn run() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
+    // Ícone do executável (recurso 1): o pequeno na barra de título e o grande na barra de tarefas,
+    // cada um no tamanho que o Windows usa nesta tela (assim ele usa a versão desenhada para aquele tamanho).
+    let (small, big) = unsafe { (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CXICON)) };
+    let icon = |px: i32| {
+        let px = px.max(16) as u32;
+        Icon::from_resource(1, Some(PhysicalSize::new(px, px))).ok()
+    };
     let window = WindowBuilder::new()
         .with_title(TITLE)
+        .with_window_icon(icon(small))
+        .with_taskbar_icon(icon(big))
         .with_inner_size(LogicalSize::new(980.0, 700.0))
         .with_min_inner_size(LogicalSize::new(860.0, 600.0))
         .build(&event_loop)

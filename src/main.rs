@@ -34,7 +34,7 @@ fn main() {
 
     #[cfg(debug_assertions)]
     if std::env::args().any(|a| a == "--adc") {
-        hidpp::debug_watch_adc(75);
+        hidpp::debug_watch_adc(130);
         return;
     }
 
@@ -47,9 +47,9 @@ fn main() {
 
     if std::env::args().any(|a| a == "--fps") {
         println!("sessão ETW: {}", fps::start());
-        for _ in 0..6 {
+        for _ in 0..10 {
             std::thread::sleep(std::time::Duration::from_secs(1));
-            println!("{:?}", fps::all_fps());
+            println!("todos={:?}  barra={:?}", fps::all_fps(), fps::foreground_fps());
         }
         fps::stop();
         return;
@@ -77,10 +77,45 @@ fn main() {
     let batteries = Arc::new(Mutex::new(Vec::<hidpp::Battery>::new()));
     {
         let batteries = Arc::clone(&batteries);
-        std::thread::spawn(move || loop {
-            let found = hidpp::scan();
-            *batteries.lock().unwrap() = found;
-            std::thread::sleep(std::time::Duration::from_secs(60));
+        std::thread::spawn(move || {
+            // O registro guarda a última leitura de cada aparelho: se ele desligar, a lista continua
+            // com a última porcentagem, marcada como desligada (vermelho na barra).
+            // Descoberta completa a cada 30 s (lenta: testa todas as posições do receptor) e, entre uma e
+            // outra, releitura rápida a cada 2 s só dos aparelhos conhecidos, para o "carregando" e a
+            // porcentagem aparecerem logo.
+            const FULL_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+            let mut tracker = hidpp::Tracker::default();
+            let mut targets = Vec::new();
+            let mut last_full: Option<std::time::Instant> = None;
+            // Só em debug: SENSORYX_LOG=<arquivo> registra, com hora, cada mudança do que o app publica.
+            #[cfg(debug_assertions)]
+            let log_path = std::env::var("SENSORYX_LOG").ok();
+            #[cfg(debug_assertions)]
+            let mut prev: Vec<(String, bool, bool, Option<u8>)> = Vec::new();
+            loop {
+                let list = if last_full.is_none_or(|t| t.elapsed() >= FULL_EVERY) {
+                    let scan = hidpp::scan_full();
+                    targets = scan.targets;
+                    last_full = Some(std::time::Instant::now());
+                    tracker.update(scan.batteries)
+                } else {
+                    tracker.refresh(hidpp::scan_quick(&targets))
+                };
+                #[cfg(debug_assertions)]
+                if let Some(p) = &log_path {
+                    use std::io::Write;
+                    let cur: Vec<_> = list.iter().map(|b| (b.name.clone(), b.online, b.charging, b.percent)).collect();
+                    if cur != prev {
+                        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+                        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+                            let _ = writeln!(f, "ms={ms} {cur:?}");
+                        }
+                        prev = cur;
+                    }
+                }
+                *batteries.lock().unwrap() = list;
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            }
         });
     }
 
@@ -96,10 +131,15 @@ fn main() {
 
     ui::run(settings::load(), move || {
         let g = gpu.as_ref().map(|g| g.stats()).unwrap_or_default();
+        let (fps_now, fps_desktop) = match if fps_ok { fps::foreground_fps() } else { None } {
+            Some((f, desktop)) => (Some(f), desktop),
+            None => (None, false),
+        };
         let mut r = ui::Readings {
             cpu: cpu.as_ref().and_then(|c| c.temperature()),
             gpu: g.temp,
-            fps: if fps_ok { fps::foreground_fps() } else { None },
+            fps: fps_now,
+            fps_desktop,
             batteries: batteries.lock().unwrap().clone(),
             gpu_name: g.name,
             cpu_name: cpu_name.clone(),
@@ -122,9 +162,12 @@ fn main() {
             r.gpu_mem_mhz = Some(14001);
             r.cpu = Some(78);
             r.cpu_usage = Some(34);
+            // Mouse desligado (vermelho, última leitura), headset carregando (animação) e um teclado normal.
+            r.fps_desktop = false;
             r.batteries = vec![
-                hidpp::Battery { name: "G Pro".into(), kind: hidpp::Kind::Mouse, percent: Some(82), charging: false },
-                hidpp::Battery { name: "G733".into(), kind: hidpp::Kind::Headset, percent: Some(18), charging: false },
+                hidpp::Battery { name: "Mouse".into(), kind: hidpp::Kind::Mouse, percent: Some(73), charging: false, online: false },
+                hidpp::Battery { name: "G733".into(), kind: hidpp::Kind::Headset, percent: Some(87), charging: true, online: true },
+                hidpp::Battery { name: "KB".into(), kind: hidpp::Kind::Keyboard, percent: Some(64), charging: false, online: true },
             ];
         }
         r

@@ -24,8 +24,76 @@ const LONG_REPORT: u8 = 0x11;
 pub struct Battery {
     pub name: String,
     pub kind: Kind,
+    /// Última porcentagem lida (continua preenchida depois que o aparelho desliga).
     pub percent: Option<u8>,
     pub charging: bool,
+    /// `false` quando o aparelho está desligado ou fora de alcance.
+    pub online: bool,
+}
+
+/// Varreduras seguidas sem resposta até considerar um aparelho desligado (evita piscar vermelho
+/// quando o mouse só demora a acordar).
+const MISS_LIMIT: u32 = 2;
+
+/// Lembra os aparelhos já vistos para manter a última porcentagem quando eles desligam.
+#[derive(Default)]
+pub struct Tracker {
+    entries: Vec<(Battery, u32)>, // (último estado, varreduras seguidas sem resposta)
+}
+
+impl Tracker {
+    /// Atualiza com o resultado de uma varredura e devolve a lista completa a exibir.
+    pub fn update(&mut self, found: Vec<Battery>) -> Vec<Battery> {
+        let same = |a: &Battery, b: &Battery| a.name == b.name && a.kind == b.kind;
+        for (known, misses) in self.entries.iter_mut() {
+            match found.iter().find(|f| same(f, known)) {
+                Some(f) if f.online => {
+                    *known = f.clone();
+                    *misses = 0;
+                }
+                // Responde ao protocolo mas não informa bateria (ex.: headset desligado atrás do dongle).
+                Some(_) => {
+                    known.online = false;
+                    known.charging = false;
+                    *misses = MISS_LIMIT;
+                }
+                None => {
+                    *misses += 1;
+                    if *misses >= MISS_LIMIT {
+                        known.online = false;
+                        known.charging = false;
+                    }
+                }
+            }
+        }
+        for f in found {
+            if !self.entries.iter().any(|(k, _)| same(k, &f)) {
+                let misses = if f.online { 0 } else { MISS_LIMIT };
+                self.entries.push((f, misses));
+            }
+        }
+        self.entries.iter().map(|(b, _)| b.clone()).collect()
+    }
+
+    /// Releitura rápida: atualiza só o que respondeu (porcentagem e carregando). Aparelho que não respondeu
+    /// **não** conta como falta (as releituras são a cada poucos segundos); só a descoberta completa
+    /// ([`Tracker::update`]) decide que um aparelho foi desligado. Aparelho ainda desconhecido é ignorado.
+    pub fn refresh(&mut self, quick: Vec<Battery>) -> Vec<Battery> {
+        for q in quick {
+            if let Some((known, misses)) = self.entries.iter_mut().find(|(k, _)| k.name == q.name && k.kind == q.kind) {
+                if q.online {
+                    *known = q;
+                    *misses = 0;
+                } else {
+                    // Responde ao protocolo mas não informa bateria: desligado, mantém a última leitura.
+                    known.online = false;
+                    known.charging = false;
+                    *misses = MISS_LIMIT;
+                }
+            }
+        }
+        self.entries.iter().map(|(b, _)| b.clone()).collect()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -178,6 +246,16 @@ impl Dev {
         }
     }
 
+    /// Descarta relatórios antigos da fila deste handle (respostas a pedidos de outros programas ou a pedidos
+    /// nossos que já expiraram). Sem isso, a resposta lida pode ser de um pedido anterior, com dado velho.
+    fn drain(&self) {
+        for _ in 0..32 {
+            if self.read(1).is_none() {
+                break;
+            }
+        }
+    }
+
     /// Chamada HID++ 2.0: devolve os 16 bytes de parâmetros da resposta.
     fn call(&self, idx: u8, feat: u8, func: u8, params: &[u8], timeout_ms: u32) -> Option<Vec<u8>> {
         let mut req = [0u8; 20];
@@ -186,6 +264,7 @@ impl Dev {
         req[2] = feat;
         req[3] = (func << 4) | SWID;
         req[4..4 + params.len()].copy_from_slice(params);
+        self.drain();
         if !self.write(&req) {
             return None;
         }
@@ -252,7 +331,7 @@ impl Dev {
             let mv = u16::from_be_bytes([r[0], r[1]]);
             #[cfg(debug_assertions)]
             eprintln!("[hid]   ADC: {mv} mV, flags={:02X}", r[2]);
-            return Some((voltage_to_percent(mv), r[2] & 0x02 != 0));
+            return Some((adc_voltage_to_percent(mv), r[2] & 0x02 != 0));
         }
         None
     }
@@ -296,7 +375,8 @@ pub fn debug_watch_adc(seconds: u32) {
                 Some(r) => {
                     let (mv, fl) = (u16::from_be_bytes([r[0], r[1]]), r[2]);
                     let mark = if (mv, fl) != last { "  <-- mudou" } else { "" };
-                    println!("t={:>3}s  {mv} mV  flags={fl:02X}  raw={:02X?}{mark}", t0.elapsed().as_secs(), &r[..6]);
+                    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+                    println!("t={:>3}s ms={ms} {mv} mV  flags={fl:02X}  raw={:02X?}{mark}", t0.elapsed().as_secs(), &r[..6]);
                     last = (mv, fl);
                 }
                 None => println!("t={:>3}s  sem resposta", t0.elapsed().as_secs()),
@@ -337,9 +417,76 @@ fn debug_receiver_short(dev: &Dev) {
     }
 }
 
-/// Varre todos os dispositivos Logitech HID++ e devolve a bateria de cada um.
+/// Curva do G733 (recurso 0x1F20, que informa só a tensão): pontos (mV, %) em ordem decrescente.
+///
+/// Os pontos são os da calibração da família G633/G733 usada pelo projeto HeadsetControl
+/// (https://github.com/Sapd/HeadsetControl). Conferi contra o G HUB num G733 real, sem fio:
+/// 4041 mV = 91 % (curva: 92 %) e 4060 mV = 95 % (curva: 95 %). Com o cabo conectado o carregador
+/// empurra a tensão para cima, então o valor durante a carga tende a ficar acima do real.
+fn adc_voltage_to_percent(mv: u16) -> u8 {
+    const T: [(u16, u8); 8] =
+        [(4100, 100), (3950, 80), (3850, 60), (3750, 40), (3650, 20), (3500, 10), (3300, 5), (3150, 0)];
+    if mv >= T[0].0 {
+        return 100;
+    }
+    for w in T.windows(2) {
+        let ((hi_v, hi_p), (lo_v, lo_p)) = (w[0], w[1]);
+        if mv >= lo_v {
+            let f = (mv - lo_v) as f32 / (hi_v - lo_v) as f32;
+            return (lo_p as f32 + f * (hi_p - lo_p) as f32).round() as u8;
+        }
+    }
+    0
+}
+
+/// Onde um aparelho foi encontrado, para relê-lo depois sem refazer a descoberta.
+#[derive(Clone)]
+pub struct Target {
+    path: Vec<u16>,
+    in_len: usize,
+    out_len: usize,
+    idx: u8,
+    is_receiver: bool,
+    name: String,
+    kind: Kind,
+}
+
+/// Resultado da descoberta completa.
+pub struct Scan {
+    pub batteries: Vec<Battery>,
+    pub targets: Vec<Target>,
+}
+
+/// Descoberta completa (lenta: testa todas as posições dos receptores). Só as baterias, para o `--probe`.
 pub fn scan() -> Vec<Battery> {
+    scan_full().batteries
+}
+
+/// Releitura rápida dos aparelhos já conhecidos (poucas dezenas de ms), para o "carregando" e a
+/// porcentagem aparecerem logo. Aparelho que não responde é omitido: não dá para saber se está dormindo ou
+/// desligado, e quem decide isso é a descoberta completa.
+pub fn scan_quick(targets: &[Target]) -> Vec<Battery> {
+    let mut out = Vec::new();
+    for t in targets {
+        let Some(dev) = open(&t.path, t.in_len, t.out_len) else { continue };
+        let ping_ms = if t.is_receiver { 600 } else { 250 };
+        if dev.call(t.idx, 0x00, 1, &[0, 0, 0x5A], ping_ms).is_none() {
+            continue;
+        }
+        out.push(match dev.battery(t.idx) {
+            Some((percent, charging)) => {
+                Battery { name: t.name.clone(), kind: t.kind, percent: Some(percent), charging, online: true }
+            }
+            None => Battery { name: t.name.clone(), kind: t.kind, percent: None, charging: false, online: false },
+        });
+    }
+    out
+}
+
+/// Varre todos os dispositivos Logitech HID++: a bateria de cada um e onde cada um foi encontrado.
+pub fn scan_full() -> Scan {
     let mut out: Vec<Battery> = Vec::new();
+    let mut targets: Vec<Target> = Vec::new();
     for path in hid_paths() {
         let Some((info, in_len, out_len)) = inspect(&path) else { continue };
         let Some(dev) = open(&path, in_len, out_len) else { continue };
@@ -374,12 +521,150 @@ pub fn scan() -> Vec<Battery> {
             let (name, kind) = dev.name_and_kind(idx);
             #[cfg(debug_assertions)]
             eprintln!("[hid]   nome={name:?} tipo={kind:?}");
-            let Some((percent, charging)) = dev.battery(idx) else { continue };
-            let b = Battery { name, kind, percent: Some(percent), charging };
-            if !out.iter().any(|o| o.name == b.name && o.kind == b.kind) {
-                out.push(b);
+            targets.push(Target {
+                path: path.clone(),
+                in_len,
+                out_len,
+                idx,
+                is_receiver: info.is_receiver,
+                name: name.clone(),
+                kind,
+            });
+            let b = match dev.battery(idx) {
+                Some((percent, charging)) => Battery { name, kind, percent: Some(percent), charging, online: true },
+                // O dispositivo responde ao protocolo mas não informa bateria: está desligado.
+                None => Battery { name, kind, percent: None, charging: false, online: false },
+            };
+            match out.iter_mut().find(|o| o.name == b.name && o.kind == b.kind) {
+                Some(existing) => {
+                    if b.online && !existing.online {
+                        *existing = b;
+                    }
+                }
+                None => out.push(b),
             }
         }
     }
-    out
+    Scan { batteries: out, targets }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bat(name: &str, pct: Option<u8>, charging: bool, online: bool) -> Battery {
+        Battery { name: name.into(), kind: Kind::Mouse, percent: pct, charging, online }
+    }
+
+    #[test]
+    fn keeps_last_percent_when_device_disappears() {
+        let mut t = Tracker::default();
+        let out = t.update(vec![bat("M", Some(73), false, true)]);
+        assert!(out[0].online && out[0].percent == Some(73));
+
+        // 1ª varredura sem resposta: ainda online (pode só estar acordando).
+        let out = t.update(vec![]);
+        assert!(out[0].online && out[0].percent == Some(73));
+
+        // 2ª seguida: desligado, mas mantém a última porcentagem.
+        let out = t.update(vec![]);
+        assert!(!out[0].online && out[0].percent == Some(73));
+    }
+
+    #[test]
+    fn comes_back_online_with_fresh_reading() {
+        let mut t = Tracker::default();
+        t.update(vec![bat("M", Some(73), false, true)]);
+        t.update(vec![]);
+        t.update(vec![]);
+        let out = t.update(vec![bat("M", Some(70), false, true)]);
+        assert!(out[0].online && out[0].percent == Some(70));
+    }
+
+    #[test]
+    fn answering_without_battery_means_off_immediately_and_keeps_percent() {
+        let mut t = Tracker::default();
+        t.update(vec![bat("H", Some(87), true, true)]);
+        let out = t.update(vec![bat("H", None, false, false)]);
+        assert!(!out[0].online);
+        assert!(!out[0].charging); // desligado não está carregando
+        assert_eq!(out[0].percent, Some(87));
+    }
+
+    #[test]
+    fn device_first_seen_offline_has_no_percent() {
+        let mut t = Tracker::default();
+        let out = t.update(vec![bat("H", None, false, false)]);
+        assert!(!out[0].online && out[0].percent.is_none());
+    }
+
+    #[test]
+    fn devices_are_tracked_independently() {
+        let mut t = Tracker::default();
+        t.update(vec![bat("A", Some(50), false, true), bat("B", Some(20), false, true)]);
+        t.update(vec![bat("A", Some(49), false, true)]);
+        let out = t.update(vec![bat("A", Some(48), false, true)]);
+        assert!(out.iter().find(|b| b.name == "A").unwrap().online);
+        let b = out.iter().find(|b| b.name == "B").unwrap();
+        assert!(!b.online && b.percent == Some(20));
+    }
+
+    #[test]
+    fn quick_refresh_shows_charging_fast_and_does_not_count_misses() {
+        let mut t = Tracker::default();
+        t.update(vec![bat("H", Some(90), false, true)]);
+
+        // Releituras rápidas sem resposta não contam como falta: continua online.
+        for _ in 0..10 {
+            t.refresh(vec![]);
+        }
+        assert!(t.refresh(vec![]).first().unwrap().online);
+
+        // O cabo foi conectado: aparece como carregando na hora.
+        let out = t.refresh(vec![bat("H", Some(91), true, true)]);
+        assert!(out[0].charging && out[0].online && out[0].percent == Some(91));
+
+        // Respondeu mas sem bateria: desligado, mantém a última porcentagem.
+        let out = t.refresh(vec![bat("H", None, false, false)]);
+        assert!(!out[0].online && !out[0].charging && out[0].percent == Some(91));
+    }
+
+    #[test]
+    fn quick_refresh_ignores_unknown_devices() {
+        let mut t = Tracker::default();
+        assert!(t.refresh(vec![bat("X", Some(50), false, true)]).is_empty());
+    }
+
+    #[test]
+    fn g733_curve_matches_g_hub_readings() {
+        // Leituras reais do G HUB com o G733 sem fio.
+        assert!((91..=93).contains(&adc_voltage_to_percent(4041)));
+        assert!((94..=96).contains(&adc_voltage_to_percent(4060)));
+        assert_eq!(adc_voltage_to_percent(4100), 100);
+        assert_eq!(adc_voltage_to_percent(4300), 100);
+        assert_eq!(adc_voltage_to_percent(3150), 0);
+        assert_eq!(adc_voltage_to_percent(3000), 0);
+    }
+
+    #[test]
+    fn g733_curve_is_monotonic() {
+        let mut last = 0;
+        for mv in (3000..=4300).step_by(5) {
+            let p = adc_voltage_to_percent(mv);
+            assert!(p >= last, "queda em {mv} mV");
+            last = p;
+        }
+    }
+
+    #[test]
+    fn voltage_curve_is_monotonic() {
+        let mut last = 0;
+        for mv in (3400..=4300).step_by(10) {
+            let p = voltage_to_percent(mv);
+            assert!(p >= last, "queda em {mv} mV");
+            last = p;
+        }
+        assert_eq!(voltage_to_percent(3300), 0);
+        assert_eq!(voltage_to_percent(4300), 100);
+    }
 }

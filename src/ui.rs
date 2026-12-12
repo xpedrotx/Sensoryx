@@ -2,7 +2,7 @@
 //! Tudo em GDI/Win32 puro: sem framework de UI, sem threads extras.
 
 use std::{cell::RefCell, ffi::c_void, mem::size_of, ptr::null_mut};
-use crate::panel::BarItem;
+use crate::panel::{BarItem, MetricIcon};
 use crate::settings::{Corner, Settings};
 
 type BarItemLine = Vec<BarItem>;
@@ -22,6 +22,8 @@ pub struct Readings {
     pub cpu: Option<u32>,
     pub gpu: Option<u32>,
     pub fps: Option<u32>,
+    /// `true` quando o FPS é o do desktop (nenhum app em primeiro plano está desenhando quadros).
+    pub fps_desktop: bool,
     pub batteries: Vec<crate::hidpp::Battery>,
     // Detalhes usados só pelo painel de benchmark.
     pub gpu_name: String,
@@ -37,6 +39,8 @@ pub struct Readings {
 
 const WM_TRAY: u32 = WM_APP + 1;
 const TIMER_ID: usize = 1;
+/// Animação de "carregando": só redesenha enquanto algum aparelho estiver carregando.
+const ANIM_TIMER: usize = 2;
 const CMD_EXIT: usize = 1;
 const CMD_SETTINGS: usize = 2;
 const HOTKEY_ID: i32 = 1;
@@ -54,6 +58,8 @@ struct App {
     fps_hist: Vec<u32>,
     /// Data do `settings.ini` na última leitura (para recarregar quando a tela de configurações grava).
     settings_mtime: Option<std::time::SystemTime>,
+    /// Instante de início, base do tempo das animações.
+    t0: std::time::Instant,
 }
 
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
@@ -132,12 +138,14 @@ pub fn run(settings: Settings, sample: impl FnMut() -> Readings + 'static) {
                 last: Readings::default(),
                 fps_hist: Vec::new(),
                 settings_mtime: crate::settings::mtime(),
+                t0: std::time::Instant::now(),
             })
         });
 
         tick(hwnd);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         SetTimer(Some(hwnd), TIMER_ID, 1000, None);
+        SetTimer(Some(hwnd), ANIM_TIMER, 250, None);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -150,7 +158,11 @@ pub fn run(settings: Settings, sample: impl FnMut() -> Readings + 'static) {
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_TIMER => {
-            tick(hwnd);
+            if wp.0 == ANIM_TIMER {
+                anim_tick(hwnd);
+            } else {
+                tick(hwnd);
+            }
             LRESULT(0)
         }
         WM_HOTKEY if wp.0 as i32 == HOTKEY_ID => {
@@ -228,7 +240,7 @@ fn temp(v: Option<u32>, s: &Settings) -> String {
 }
 
 unsafe fn tick(hwnd: HWND) {
-    let Some((r, tray_added, last_text, cfg)) = APP.with(|a| {
+    let Some((r, tray_added, last_text, cfg, anim)) = APP.with(|a| {
         let mut g = a.try_borrow_mut().ok()?;
         let app = g.as_mut()?;
 
@@ -248,47 +260,21 @@ unsafe fn tick(hwnd: HWND) {
         let r = (app.sample)();
         app.last = r.clone();
         match r.fps {
-            Some(f) => {
+            Some(f) if !r.fps_desktop => {
                 app.fps_hist.push(f);
                 if app.fps_hist.len() > 60 {
                     app.fps_hist.remove(0);
                 }
             }
-            None => app.fps_hist.clear(), // sem jogo em primeiro plano: reinicia o gráfico
+            _ => app.fps_hist.clear(), // sem jogo em primeiro plano: reinicia o gráfico
         }
-        Some((r, app.tray_added, app.tray_text.clone(), app.settings.clone()))
+        Some((r, app.tray_added, app.tray_text.clone(), app.settings.clone(), app.t0.elapsed().as_secs_f32()))
     }) else {
         return;
     };
 
-    // Linhas da barra, conforme o que o usuário escolheu mostrar.
-    let mut line1 = Vec::new();
-    if cfg.bar_cpu {
-        line1.push(BarItem::Text(format!("CPU {}", temp(r.cpu, &cfg))));
-    }
-    if cfg.bar_gpu {
-        line1.push(BarItem::Text(format!("GPU {}", temp(r.gpu, &cfg))));
-    }
-    let mut line2 = Vec::new();
-    if cfg.bar_fps {
-        line2.push(BarItem::Text(format!("FPS {}", r.fps.map_or("--".into(), |f| f.to_string()))));
-    }
-    if cfg.bar_devices {
-        // Periféricos aparecem como ícone + porcentagem (sem o nome).
-        for b in &r.batteries {
-            if let Some(p) = b.percent {
-                line2.push(BarItem::Device { kind: b.kind, percent: p as u32, charging: b.charging });
-            }
-        }
-    }
-    let lines: Vec<Vec<BarItem>> = [line1, line2].into_iter().filter(|l| !l.is_empty()).collect();
     let light_text = !taskbar_is_light();
-    if lines.is_empty() {
-        let _ = ShowWindow(hwnd, SW_HIDE);
-    } else {
-        present_overlay(hwnd, &lines, light_text);
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-    }
+    draw_bar(hwnd, &r, &cfg, anim);
     refresh_panel();
 
     // Ícone da bandeja: temperatura da CPU (ou GPU se não houver).
@@ -309,6 +295,74 @@ unsafe fn tick(hwnd: HWND) {
                 });
             }
         }
+    }
+}
+
+/// Monta as linhas da barra conforme o que o usuário escolheu mostrar.
+fn bar_lines(r: &Readings, cfg: &Settings) -> Vec<Vec<BarItem>> {
+    let metric = |icon: MetricIcon, word: &str, v: Option<u32>| {
+        if cfg.bar_icons {
+            BarItem::Metric { icon, text: temp(v, cfg) }
+        } else {
+            BarItem::Text(format!("{word} {}", temp(v, cfg)))
+        }
+    };
+    let mut line1 = Vec::new();
+    if cfg.bar_cpu {
+        line1.push(metric(MetricIcon::Cpu, "CPU", r.cpu));
+    }
+    if cfg.bar_gpu {
+        line1.push(metric(MetricIcon::Gpu, "GPU", r.gpu));
+    }
+    let mut line2 = Vec::new();
+    if cfg.bar_fps {
+        line2.push(BarItem::Text(match r.fps {
+            // Sem app desenhando: taxa de atualização da tela, com a unidade certa (não é FPS de jogo).
+            Some(hz) if r.fps_desktop => format!("{hz} Hz"),
+            Some(f) => format!("FPS {f}"),
+            None => "FPS --".to_string(),
+        }));
+    }
+    if cfg.bar_devices {
+        // Periféricos: ícone + porcentagem. Desligado = vermelho com a última leitura.
+        for b in &r.batteries {
+            line2.push(BarItem::Device {
+                kind: b.kind,
+                percent: b.percent.map(|p| p as u32),
+                charging: b.charging,
+                online: b.online,
+            });
+        }
+    }
+    [line1, line2].into_iter().filter(|l| !l.is_empty()).collect()
+}
+
+/// Desenha a janela da barra de tarefas.
+unsafe fn draw_bar(hwnd: HWND, r: &Readings, cfg: &Settings, anim: f32) {
+    let lines = bar_lines(r, cfg);
+    if lines.is_empty() {
+        let _ = ShowWindow(hwnd, SW_HIDE);
+    } else {
+        present_overlay(hwnd, &lines, !taskbar_is_light(), anim);
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+}
+
+/// Quadro da animação (a cada 250 ms): só redesenha se algum aparelho estiver carregando.
+unsafe fn anim_tick(hwnd: HWND) {
+    let Some((r, cfg, anim, panel_visible)) = APP.with(|a| {
+        let g = a.try_borrow().ok()?;
+        let app = g.as_ref()?;
+        let charging = app.last.batteries.iter().any(|b| b.charging && b.online);
+        charging.then(|| (app.last.clone(), app.settings.clone(), app.t0.elapsed().as_secs_f32(), app.panel_visible))
+    }) else {
+        return;
+    };
+    if cfg.bar_devices {
+        draw_bar(hwnd, &r, &cfg, anim);
+    }
+    if panel_visible && cfg.panel_devices {
+        refresh_panel();
     }
 }
 
@@ -346,7 +400,7 @@ fn taskbar_is_light() -> bool {
     r.is_ok() && v == 1
 }
 
-unsafe fn present_overlay(hwnd: HWND, lines: &[BarItemLine], light_text: bool) {
+unsafe fn present_overlay(hwnd: HWND, lines: &[BarItemLine], light_text: bool, anim: f32) {
     // Geometria da barra: ancoramos à esquerda da área de notificação.
     let tray = FindWindowW(w!("Shell_TrayWnd"), None).unwrap_or_default();
     let mut tr = RECT::default();
@@ -367,7 +421,7 @@ unsafe fn present_overlay(hwnd: HWND, lines: &[BarItemLine], light_text: bool) {
     }
 
     let font_px = (tray_h * 27 / 100).max(11);
-    let Some(canvas) = crate::panel::render_bar(lines, font_px, light_text) else { return };
+    let Some(canvas) = crate::panel::render_bar(lines, font_px, light_text, anim) else { return };
     let x = right - canvas.w;
     let y = tr.top + (tray_h - canvas.h) / 2;
     blit_layered(hwnd, &canvas, x, y);
@@ -417,17 +471,18 @@ unsafe fn toggle_panel(hwnd: HWND) {
 
 /// Redesenha e posiciona o painel de benchmark (se estiver visível).
 fn refresh_panel() {
-    let Some((panel, settings, last, hist)) = APP.with(|a| {
+    let Some((panel, settings, last, hist, anim)) = APP.with(|a| {
         let g = a.try_borrow().ok()?;
         let app = g.as_ref()?;
-        app.panel_visible.then(|| (app.panel, app.settings.clone(), app.last.clone(), app.fps_hist.clone()))
+        app.panel_visible
+            .then(|| (app.panel, app.settings.clone(), app.last.clone(), app.fps_hist.clone(), app.t0.elapsed().as_secs_f32()))
     }) else {
         return;
     };
     unsafe {
         let dpi = GetDpiForSystem().max(96) as f32;
         let scale = dpi / 96.0 * settings.overlay_scale as f32 / 100.0;
-        let Some(canvas) = crate::panel::render(&crate::panel::model(&last, &hist, &settings), scale, settings.overlay_opacity) else {
+        let Some(canvas) = crate::panel::render(&crate::panel::model(&last, &hist, &settings), scale, settings.overlay_opacity, anim) else {
             return;
         };
 

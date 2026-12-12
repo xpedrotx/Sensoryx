@@ -36,6 +36,13 @@ O Sensoryx usa os componentes abaixo. Eles mantêm as suas próprias licenças.
 
 A lista completa de dependências transitivas está em `Cargo.lock`.
 
+## Calibração da bateria do headset G733
+
+O G733 informa só a tensão da bateria. A conversão para porcentagem usa pontos de calibração (tensão em mV e
+porcentagem) da família G633/G733 publicados pelo projeto HeadsetControl
+(https://github.com/Sapd/HeadsetControl), conferidos contra o G HUB num aparelho real. Só esses números
+de calibração foram usados, como dados; nenhum código desse projeto faz parte do Sensoryx.
+
 ## Microsoft Edge WebView2 Runtime
 
 A tela de configurações usa o WebView2 Runtime, componente do sistema que acompanha o Windows 11.

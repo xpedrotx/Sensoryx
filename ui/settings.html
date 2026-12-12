@@ -7,13 +7,19 @@
 <style>
 :root{
   --bg:#0e0f14; --side:#12131a; --card:#171924; --card2:#1d2030; --line:rgba(255,255,255,.07);
-  --text:#f1f2f7; --muted:#8e93a6; --accent:#5aa9ff; --accent2:#8b7bff; --good:#5be584; --warn:#ffc24d; --bad:#ff6b6b;
+  --text:#f1f2f7; --muted:#8e93a6; --good:#5be584; --warn:#ffc24d; --bad:#ff6b6b;
+  /* Cores da marca, tiradas do logo (ciano → azul → magenta). Status (verde/âmbar/vermelho) não muda. */
+  --accent:#1FD5EE; --accent2:#C23DB5; --accent-ink:#5CE0F2; --glow:31,213,238;
+  --grad:linear-gradient(135deg,#1FD5EE 0%,#5F9FD8 52%,#C23DB5 100%);
+  --grad-h:linear-gradient(90deg,#1FD5EE 0%,#5F9FD8 55%,#C23DB5 100%);
+  /* Botão com texto: o mesmo gradiente, mais escuro, para o texto branco ter contraste (≥ 4,5:1 no centro). */
+  --grad-btn:linear-gradient(135deg,#0B8AA8 0%,#5B5BD6 55%,#A92FA6 100%);
   --shadow:0 10px 30px rgba(0,0,0,.35);
   color-scheme:dark;
 }
 @media (prefers-color-scheme: light){
   :root{ --bg:#f2f3f8; --side:#e8eaf2; --card:#ffffff; --card2:#f3f4fa; --line:rgba(0,0,0,.08);
-    --text:#14151c; --muted:#666b80; --shadow:0 10px 30px rgba(20,25,60,.10); color-scheme:light; }
+    --text:#14151c; --muted:#666b80; --accent-ink:#0A8CA8; --shadow:0 10px 30px rgba(20,25,60,.10); color-scheme:light; }
 }
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%}
@@ -22,18 +28,21 @@ body{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;backgr
 .app{display:flex;height:100vh}
 aside{width:228px;background:var(--side);border-right:1px solid var(--line);padding:22px 14px;display:flex;flex-direction:column;gap:4px}
 .brand{display:flex;align-items:center;gap:11px;padding:2px 10px 20px}
-.logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,var(--accent),var(--accent2));
-  display:grid;place-items:center;box-shadow:0 6px 18px rgba(90,169,255,.35)}
-.logo svg{width:19px;height:19px;stroke:#fff}
+.logo{width:36px;height:36px;flex:none;filter:drop-shadow(0 6px 14px rgba(var(--glow),.22))}
+.logo svg{width:100%;height:100%;display:block}
+.about-hero{display:flex;align-items:center;gap:18px;padding:18px 0}
+.about-hero svg{width:72px;height:72px;flex:none;filter:drop-shadow(0 10px 24px rgba(var(--glow),.22))}
+.about-hero .wm{font:650 26px/1.1 "Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:-.3px}
+.about-hero .d{color:var(--muted);margin-top:4px}
 .brand b{font-size:17px;letter-spacing:.2px;font-family:"Segoe UI Variable Display","Segoe UI",sans-serif}
 .brand small{display:block;color:var(--muted);font-size:11px;margin-top:1px}
 nav button{all:unset;box-sizing:border-box;width:100%;display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;
   color:var(--muted);cursor:pointer;transition:.15s;font-weight:500}
 nav button svg{width:18px;height:18px;flex:none;stroke:currentColor}
 nav button:hover{background:var(--card2);color:var(--text)}
-nav button.on{background:linear-gradient(135deg,rgba(90,169,255,.18),rgba(139,123,255,.16));color:var(--text);
-  box-shadow:inset 0 0 0 1px rgba(90,169,255,.28)}
-nav button.on svg{stroke:var(--accent)}
+nav button.on{background:linear-gradient(135deg,rgba(31,213,238,.16),rgba(194,61,181,.13));color:var(--text);
+  box-shadow:inset 0 0 0 1px rgba(var(--glow),.30)}
+nav button.on svg{stroke:var(--accent-ink)}
 .spacer{flex:1}
 .ver{color:var(--muted);font-size:11.5px;padding:8px 12px}
 main{flex:1;overflow-y:auto;padding:30px 34px 40px}
@@ -55,7 +64,7 @@ h1{font-size:25px;font-weight:650;margin-bottom:4px;font-family:"Segoe UI Variab
 .sw span{position:absolute;inset:0;border-radius:99px;background:var(--card2);box-shadow:inset 0 0 0 1px var(--line);transition:.2s}
 .sw span::after{content:"";position:absolute;top:3px;left:3px;width:19px;height:19px;border-radius:50%;background:#fff;
   box-shadow:0 2px 6px rgba(0,0,0,.35);transition:.2s cubic-bezier(.3,1.4,.5,1)}
-.sw input:checked+span{background:linear-gradient(135deg,var(--accent),var(--accent2));box-shadow:none}
+.sw input:checked+span{background:var(--grad);box-shadow:none}
 .sw input:checked+span::after{transform:translateX(19px)}
 /* segmentado */
 .seg{display:inline-flex;background:var(--card2);border-radius:10px;padding:3px;box-shadow:inset 0 0 0 1px var(--line)}
@@ -64,7 +73,7 @@ h1{font-size:25px;font-weight:650;margin-bottom:4px;font-family:"Segoe UI Variab
 /* slider */
 .rng{display:flex;align-items:center;gap:14px}
 input[type=range]{-webkit-appearance:none;appearance:none;width:200px;height:6px;border-radius:9px;outline:0;cursor:pointer;
-  background:linear-gradient(90deg,var(--accent),var(--accent2)) 0/var(--p,50%) 100% no-repeat,var(--card2)}
+  background:var(--grad-h) 0/var(--p,50%) 100% no-repeat,var(--card2)}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:#fff;
   box-shadow:0 2px 8px rgba(0,0,0,.4);border:0}
 .pill{min-width:54px;text-align:center;padding:4px 10px;border-radius:8px;background:var(--card2);font-variant-numeric:tabular-nums;
@@ -75,13 +84,13 @@ kbd{display:inline-block;padding:4px 9px;border-radius:7px;background:var(--card
 .hk{all:unset;cursor:pointer;display:flex;align-items:center;gap:6px;padding:7px 11px;border-radius:11px;background:var(--card2);
   box-shadow:inset 0 0 0 1px var(--line);transition:.15s;min-height:38px}
 .hk:hover{box-shadow:inset 0 0 0 1px var(--accent)}
-.hk.rec{box-shadow:inset 0 0 0 2px var(--accent);color:var(--accent);animation:pulse 1.1s infinite}
+.hk.rec{box-shadow:inset 0 0 0 2px var(--accent);color:var(--accent-ink);animation:pulse 1.1s infinite}
 @keyframes pulse{50%{opacity:.55}}
 .err{color:var(--bad);font-size:12px;margin-top:6px;height:15px}
 /* botões */
 .btn{all:unset;cursor:pointer;padding:9px 18px;border-radius:10px;font-weight:600;background:var(--card2);box-shadow:inset 0 0 0 1px var(--line);transition:.15s}
 .btn:hover{box-shadow:inset 0 0 0 1px var(--accent)}
-.btn.pri{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;box-shadow:0 6px 18px rgba(90,169,255,.3)}
+.btn.pri{background:var(--grad-btn);color:#fff;box-shadow:0 6px 18px rgba(var(--glow),.22)}
 .btn.pri:hover{filter:brightness(1.08)}
 .btn[disabled]{opacity:.45;pointer-events:none}
 /* pré-visualização */
@@ -109,25 +118,62 @@ kbd{display:inline-block;padding:4px 9px;border-radius:7px;background:var(--card
 .pv .g span{font-weight:600;font-size:17px}.pv .g em{font-style:normal;color:#8e93a6;font-size:12px;font-weight:500;margin-left:3px}
 .corners{display:grid;grid-template-columns:1fr 1fr;gap:6px;width:96px;height:62px;padding:6px;border-radius:10px;background:var(--card2);box-shadow:inset 0 0 0 1px var(--line)}
 .corners button{all:unset;cursor:pointer;border-radius:6px;background:var(--line);transition:.15s}
-.corners button:hover{background:rgba(90,169,255,.35)}
-.corners button.on{background:linear-gradient(135deg,var(--accent),var(--accent2))}
+.corners button:hover{background:rgba(var(--glow),.30)}
+.corners button.on{background:var(--grad)}
+/* prévia da barra de tarefas */
+.barpv{display:inline-block;background:#202020;border-radius:12px;padding:10px 18px;color:#f2f2f2;
+  font:600 14px/1.85 "Segoe UI Variable Text","Segoe UI",sans-serif;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+.barpv .ln{display:flex;align-items:center;gap:18px;white-space:nowrap}
+.barpv .it{display:inline-flex;align-items:center;gap:6px}
+.barpv .ic{position:relative;display:inline-flex}
+.barpv svg{height:15px;width:auto;display:block}
+.barpv .off{color:#ff5c5c}.barpv .lo{color:#ffc24d}
+.barpv .chg .ic{animation:chg 1.6s ease-in-out infinite}
+.barpv .chg .ic::after{content:"";position:absolute;right:-3px;top:-4px;width:6px;height:6px;border-radius:50%;background:#5be584;animation:dot 1.6s ease-in-out infinite}
+@keyframes chg{0%,100%{color:#f2f2f2}50%{color:#5be584}}
+@keyframes dot{0%,100%{transform:scale(.8);opacity:.55}50%{transform:scale(1.2);opacity:1}}
 /* atualização */
 .upd{display:flex;align-items:center;gap:16px;padding:18px 0}
 .badge{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;flex:none;background:var(--card2);box-shadow:inset 0 0 0 1px var(--line)}
 .badge svg{width:24px;height:24px;stroke:var(--muted)}
-.badge.ok svg{stroke:var(--good)}.badge.new svg{stroke:var(--accent)}.badge.err svg{stroke:var(--bad)}
+.badge.ok svg{stroke:var(--good)}.badge.new svg{stroke:var(--accent-ink)}.badge.err svg{stroke:var(--bad)}
 .prog{height:8px;border-radius:9px;background:var(--card2);overflow:hidden;margin:6px 0 16px;display:none}
-.prog b{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .3s}
+.prog b{display:block;height:100%;width:0;background:var(--grad-h);transition:width .3s}
 .notes{white-space:pre-wrap;color:var(--muted);font-size:12.5px;line-height:1.55;padding:2px 0 16px;max-height:170px;overflow:auto;user-select:text}
-a{color:var(--accent);text-decoration:none;cursor:pointer}a:hover{text-decoration:underline}
+a{color:var(--accent-ink);text-decoration:none;cursor:pointer}a:hover{text-decoration:underline}
 .kv{display:grid;grid-template-columns:150px 1fr;gap:9px 14px;padding:14px 0;color:var(--muted)}.kv b{color:var(--text);font-weight:550;user-select:text}
 </style>
 </head>
 <body>
+<!-- Logo do Sensoryx (mesmo desenho de assets/icon.svg), definido uma vez e reutilizado. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="sx-top" gradientUnits="userSpaceOnUse" x1="-18" y1="15.84" x2="52.5" y2="-46.2">
+      <stop offset="0" stop-color="#4CB4E3"/><stop offset=".074" stop-color="#38C4E7"/><stop offset=".319" stop-color="#02FDFE"/><stop offset=".473" stop-color="#29D5ED"/>
+      <stop offset=".656" stop-color="#5F9FD8"/><stop offset=".816" stop-color="#8E6FC5"/><stop offset=".928" stop-color="#BD41B3"/><stop offset="1" stop-color="#D729AC"/>
+    </linearGradient>
+    <linearGradient id="sx-bottom" gradientUnits="userSpaceOnUse" x1="190" y1="169.16" x2="119.5" y2="231.2">
+      <stop offset="0" stop-color="#4CB4E3"/><stop offset=".074" stop-color="#38C4E7"/><stop offset=".319" stop-color="#02FDFE"/><stop offset=".473" stop-color="#29D5ED"/>
+      <stop offset=".656" stop-color="#5F9FD8"/><stop offset=".816" stop-color="#8E6FC5"/><stop offset=".928" stop-color="#BD41B3"/><stop offset="1" stop-color="#D729AC"/>
+    </linearGradient>
+    <radialGradient id="sx-dot" gradientUnits="userSpaceOnUse" cx="86" cy="92.5" r="16" fx="89" fy="89.5">
+      <stop offset="0" stop-color="#00FEFE"/><stop offset="1" stop-color="#20DBF0"/>
+    </radialGradient>
+    <symbol id="sx-icon" viewBox="0 0 512 512">
+      <rect x="16" y="16" width="480" height="480" rx="112" fill="#1C1B29"/>
+      <rect x="18" y="18" width="476" height="476" rx="110" fill="none" stroke="#FFFFFF" stroke-opacity=".07" stroke-width="4"/>
+      <g transform="translate(256 256) scale(3.05) translate(-86 -92.5)">
+        <path fill="url(#sx-top)" d="M57 87A20 20 0 0 1 77 67L120 67A23 23 0 0 0 142.94 46L77 46A41 41 0 0 0 36 87Z"/>
+        <path fill="url(#sx-bottom)" d="M115 98A20 20 0 0 1 95 118L52 118A23 23 0 0 0 29.06 139L95 139A41 41 0 0 0 136 98Z"/>
+        <circle cx="86" cy="92.5" r="16" fill="url(#sx-dot)"/>
+      </g>
+    </symbol>
+  </defs>
+</svg>
 <div class="app">
 <aside>
   <div class="brand">
-    <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></div>
+    <div class="logo"><svg viewBox="0 0 512 512" aria-hidden="true"><use href="#sx-icon"/></svg></div>
     <div><b>Sensoryx</b><small>Monitor de hardware</small></div>
   </div>
   <nav>
@@ -154,6 +200,15 @@ a{color:var(--accent);text-decoration:none;cursor:pointer}a:hover{text-decoratio
 
 <section id="bar">
   <h1>Barra de tarefas</h1><p class="sub">Escolha o que aparece ao lado da bandeja do sistema.</p>
+  <div class="card">
+    <h2>Prévia</h2>
+    <div style="padding:6px 0 4px"><div class="barpv" id="barpv"></div></div>
+    <div class="d" style="color:var(--muted);font-size:12.5px;padding:2px 0 16px;line-height:1.5">Aparelho <b style="color:#ff5c5c">desligado</b> fica vermelho e mantém a última porcentagem lida. Enquanto <b style="color:#5be584">carrega</b>, o ícone pulsa.</div>
+  </div>
+  <div class="card">
+    <div class="row"><div><div class="t">Ícones de CPU e GPU</div><div class="d">Troca as palavras "CPU" e "GPU" por ícones, deixando a barra mais limpa.</div></div>
+      <label class="sw"><input type="checkbox" data-k="bar_icons"><span></span></label></div>
+  </div>
   <div class="card">
     <div class="row"><div><div class="t">Temperatura da CPU</div></div><label class="sw"><input type="checkbox" data-k="bar_cpu"><span></span></label></div>
     <div class="row"><div><div class="t">Temperatura da GPU</div></div><label class="sw"><input type="checkbox" data-k="bar_gpu"><span></span></label></div>
@@ -199,6 +254,8 @@ a{color:var(--accent);text-decoration:none;cursor:pointer}a:hover{text-decoratio
 
 <section id="about">
   <h1>Sobre</h1><p class="sub">Leve, em Rust, sem telemetria.</p>
+  <div class="card"><div class="about-hero"><svg viewBox="0 0 512 512" aria-hidden="true"><use href="#sx-icon"/></svg>
+    <div><div class="wm">Sensoryx</div><div class="d">Temperaturas, FPS e bateria dos periféricos, direto na barra de tarefas.</div></div></div></div>
   <div class="card"><div class="kv">
     <span>Versão</span><b class="cv"></b>
     <span>Licença</span><b>MIT — PEDROTX SERVICES</b>
@@ -233,7 +290,7 @@ function sync(){
     else if(el.classList.contains('seg')||el.classList.contains('corners'))$$('button',el).forEach(b=>b.classList.toggle('on',b.dataset.v===String(v)));});
   $$('[data-o]').forEach(el=>el.textContent=S[el.dataset.o]+'%');
   $('#autostart').checked=!!ENV.autostart;
-  renderHotkey(); preview();
+  renderHotkey(); preview(); barPreview();
 }
 $$('input[type=checkbox][data-k]').forEach(el=>el.onchange=()=>setKey(el.dataset.k,el.checked));
 $$('input[type=range][data-k]').forEach(el=>el.oninput=()=>setKey(el.dataset.k,+el.value));
@@ -264,6 +321,25 @@ const IC={
   headset:'<svg width="18" height="16" viewBox="0 0 16 14" fill="none" stroke="#b4b9cb" stroke-width="1.3" stroke-linecap="round"><path d="M2 9V8a6 6 0 0 1 12 0v1"/><rect x="1" y="8.5" width="3" height="5" rx="1.2" fill="#b4b9cb"/><rect x="12" y="8.5" width="3" height="5" rx="1.2" fill="#b4b9cb"/></svg>'
 };
 
+/* prévia da barra de tarefas: mesmos ícones do app, em traço fino */
+const BI={
+  cpu:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><rect x="3.6" y="3.6" width="8.8" height="8.8" rx="1.4"/><rect x="6.3" y="6.3" width="3.4" height="3.4" rx=".5" fill="currentColor" stroke="none"/><path d="M6 1.4v2.2M10 1.4v2.2M6 12.4v2.2M10 12.4v2.2M1.4 6h2.2M1.4 10h2.2M12.4 6h2.2M12.4 10h2.2"/></svg>',
+  gpu:'<svg viewBox="0 0 20 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><rect x="1" y="3" width="18" height="9" rx="1.5"/><circle cx="13" cy="7.5" r="3"/><circle cx="13" cy="7.5" r="1" fill="currentColor" stroke="none"/><path d="M4 5.6v3.8M6.4 5.6v3.8M3.5 14.2h8"/></svg>',
+  mouse:'<svg viewBox="0 0 11 15" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><rect x=".65" y=".65" width="9.7" height="13.2" rx="4.85"/><path d="M5.5 2.6v2.6M1.3 6.4h8.4"/></svg>',
+  headset:'<svg viewBox="0 0 17 15" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M2.4 9.5V8.2a6.1 6.1 0 0 1 12.2 0v1.3"/><rect x="1.2" y="9" width="3.2" height="5" rx="1.2" fill="currentColor"/><rect x="12.6" y="9" width="3.2" height="5" rx="1.2" fill="currentColor"/></svg>',
+  keyboard:'<svg viewBox="0 0 20 14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><rect x="1" y="1.5" width="18" height="10.5" rx="2"/><path d="M5 5h.01M8.5 5h.01M12 5h.01M15.5 5h.01M5 8h.01M8.5 8h.01M12 8h.01M15.5 8h.01M6.5 10.6h7"/></svg>'
+};
+function barPreview(){
+  const el=$('#barpv'); if(!el)return;
+  const fh=S.fahrenheit,T=c=>(fh?Math.round(c*9/5+32):c)+(fh?'°F':'°C'),ic=!!S.bar_icons;
+  const met=(w,k,v)=>ic?`<span class="it"><span class="ic">${BI[k]}</span>${v}</span>`:`<span class="it">${w} ${v}</span>`;
+  const dev=(k,p,cls)=>`<span class="it ${cls||''}"><span class="ic">${BI[k]}</span>${p}</span>`;
+  let l1='';if(S.bar_cpu!==false)l1+=met('CPU','cpu',T(42));if(S.bar_gpu!==false)l1+=met('GPU','gpu',T(40));
+  let l2='';if(S.bar_fps!==false)l2+='<span class="it">FPS 98</span>';
+  if(S.bar_devices!==false)l2+=dev('headset','87%','chg')+dev('mouse','73%','off')+dev('keyboard','24%','lo');
+  el.innerHTML=(l1?`<div class="ln">${l1}</div>`:'')+(l2?`<div class="ln">${l2}</div>`:'')||'<span style="color:#8e93a6">Nada selecionado</span>';
+}
+
 /* pré-visualização do painel */
 function preview(){
   const pv=$('#pv'),st=$('#stage'),sc=(S.overlay_scale||100)/100*0.5,mg=14;
@@ -272,9 +348,9 @@ function preview(){
   const cell=c=>`<div><small>${c[0]}</small><span style="${c[3]?'color:'+c[3]:''}">${c[1]}<em>${c[2]}</em></span></div>`;
   let h=`<div class="hero"><div><span class="big">95</span><span class="u">FPS</span></div><div class="m"><b>10.5</b> ms</div></div>`;
   if(S.panel_graph!==false)h+=`<svg class="sp" viewBox="0 0 232 34" preserveAspectRatio="none"><defs><linearGradient id="sg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#5be584" stop-opacity=".28"/><stop offset="1" stop-color="#5be584" stop-opacity="0"/></linearGradient></defs><path d="M0 22 L20 18 L40 21 L62 12 L84 16 L106 9 L128 15 L150 11 L172 17 L194 8 L216 13 L232 10 L232 34 L0 34Z" fill="url(#sg)"/><path d="M0 22 L20 18 L40 21 L62 12 L84 16 L106 9 L128 15 L150 11 L172 17 L194 8 L216 13 L232 10" fill="none" stroke="#5be584" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
-  if(S.panel_gpu!==false)h+=`<div class="sec"><div class="hd"><span><i style="background:#7ed957"></i>RTX 5060</span><span>96<small style="color:#8e93a6;font-size:12px;font-weight:500"> %</small></span></div><div class="bar"><b style="width:96%;background:#7ed957"></b></div><div class="g">${g.map(cell).join('')}</div></div>`;
-  if(S.panel_cpu!==false)h+=`<div class="sec"><div class="hd"><span><i style="background:#5aa9ff"></i>i5-12400F</span><span>34<small style="color:#8e93a6;font-size:12px;font-weight:500"> %</small></span></div><div class="bar"><b style="width:34%;background:#5aa9ff"></b></div><div class="g">${cell(['TEMP',T(58),U,'#7fe3a0'])}${cell(['RAM','12.2','GB'])}</div></div>`;
-  if(S.panel_devices!==false)h+=`<div class="sec"><div class="hd"><span><i style="background:#b28cff"></i>Periféricos</span></div><div class="g" style="margin-top:12px">${cell([IC.mouse,82,'%','#5be584'])}${cell([IC.headset,18,'%','#ffc24d'])}</div></div>`;
+  if(S.panel_gpu!==false)h+=`<div class="sec"><div class="hd"><span><i style="background:#29d5ed"></i>RTX 5060</span><span>96<small style="color:#8e93a6;font-size:12px;font-weight:500"> %</small></span></div><div class="bar"><b style="width:96%;background:#29d5ed"></b></div><div class="g">${g.map(cell).join('')}</div></div>`;
+  if(S.panel_cpu!==false)h+=`<div class="sec"><div class="hd"><span><i style="background:#8f7bea"></i>i5-12400F</span><span>34<small style="color:#8e93a6;font-size:12px;font-weight:500"> %</small></span></div><div class="bar"><b style="width:34%;background:#8f7bea"></b></div><div class="g">${cell(['TEMP',T(58),U,'#7fe3a0'])}${cell(['RAM','12.2','GB'])}</div></div>`;
+  if(S.panel_devices!==false)h+=`<div class="sec"><div class="hd"><span><i style="background:#d94fc0"></i>Periféricos</span></div><div class="g" style="margin-top:12px">${cell([IC.mouse,82,'%','#5be584'])}${cell([IC.headset,18,'%','#ffc24d'])}</div></div>`;
   pv.innerHTML=h;
   pv.style.opacity=Math.max(.35,(S.overlay_opacity||90)/100);
   pv.style.transform=`scale(${sc})`;

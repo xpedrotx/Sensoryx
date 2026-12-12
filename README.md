@@ -1,7 +1,13 @@
-# Sensoryx
+<p align="center">
+  <img src="assets/icon.svg" width="112" alt="Logo do Sensoryx">
+</p>
 
+<h1 align="center">Sensoryx</h1>
+
+<p align="center">
 Monitor leve para a barra de tarefas do Windows 11, escrito em Rust: temperaturas de CPU e GPU,
 FPS do app em primeiro plano e bateria de periféricos Logitech.
+</p>
 
 > Status: versão inicial (0.1.0). Veja "Limitações".
 

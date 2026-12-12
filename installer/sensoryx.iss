@@ -28,6 +28,7 @@ SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExe}
+SetupIconFile={#Root}\assets\sensoryx.ico
 InfoBeforeFile=info.txt
 CloseApplications=no
 

@@ -20,9 +20,13 @@ const WARN: Rgb = (0xFF, 0xC2, 0x4D);
 const HOT: Rgb = (0xFF, 0x92, 0x48);
 const BAD: Rgb = (0xFF, 0x5C, 0x5C);
 const ICON_COLOR: Rgb = (0xB4, 0xB9, 0xCB);
-const GPU_ACCENT: Rgb = (0x7E, 0xD9, 0x57);
-const CPU_ACCENT: Rgb = (0x5A, 0xA9, 0xFF);
-const DEV_ACCENT: Rgb = (0xB2, 0x8C, 0xFF);
+/// Valor de um aparelho carregando (cor de status, independente da marca).
+const CHARGE: Rgb = (0x5A, 0xA9, 0xFF);
+// Cores das seções, tiradas do gradiente do logo (ciano → violeta → magenta),
+// levemente clareadas para ler bem sobre o vidro escuro.
+const GPU_ACCENT: Rgb = (0x29, 0xD5, 0xED);
+const CPU_ACCENT: Rgb = (0x8F, 0x7B, 0xEA);
+const DEV_ACCENT: Rgb = (0xD9, 0x4F, 0xC0);
 
 const WIDTH: f32 = 268.0;
 const PAD: f32 = 18.0;
@@ -34,6 +38,10 @@ pub struct Cell {
     pub color: Rgb,
     /// Quando presente, o ícone desenhado substitui o texto do rótulo.
     pub icon: Option<Kind>,
+    /// Aparelho desligado: ícone e valor ficam vermelhos (o valor é a última leitura).
+    pub offline: bool,
+    /// Aparelho carregando: o ícone pulsa.
+    pub charging: bool,
 }
 
 pub struct Section {
@@ -45,6 +53,8 @@ pub struct Section {
 
 pub struct Model {
     pub fps: Option<u32>,
+    /// O FPS é o do desktop (nenhum app em primeiro plano está desenhando quadros).
+    pub fps_desktop: bool,
     pub hist: Vec<u32>,
     pub show_graph: bool,
     pub sections: Vec<Section>,
@@ -105,7 +115,15 @@ fn short_cpu(brand: &str) -> String {
 }
 
 pub fn model(r: &Readings, hist: &[u32], cfg: &Settings) -> Model {
-    let cell = |label: &str, value: String, unit: &str, color: Rgb| Cell { label: label.into(), value, unit: unit.into(), color, icon: None };
+    let cell = |label: &str, value: String, unit: &str, color: Rgb| Cell {
+        label: label.into(),
+        value,
+        unit: unit.into(),
+        color,
+        icon: None,
+        offline: false,
+        charging: false,
+    };
     let mut sections = Vec::new();
 
     if cfg.panel_gpu && (!r.gpu_name.is_empty() || r.gpu.is_some()) {
@@ -134,18 +152,28 @@ pub fn model(r: &Readings, hist: &[u32], cfg: &Settings) -> Model {
         .batteries
         .iter()
         .filter(|_| cfg.panel_devices)
-        .filter_map(|b| {
-            let p = b.percent? as u32;
-            let mut c = cell(&b.kind.label().to_uppercase(), p.to_string(), "%", if b.charging { CPU_ACCENT } else { level_color(p) });
+        .map(|b| {
+            // Desligado: vermelho, com a última porcentagem lida ("--" se nunca foi lida).
+            let value = b.percent.map_or("--".to_string(), |p| p.to_string());
+            let color = if !b.online {
+                BAD
+            } else if b.charging {
+                CHARGE
+            } else {
+                level_color(b.percent.unwrap_or(100) as u32)
+            };
+            let mut c = cell(&b.kind.label().to_uppercase(), value, "%", color);
             c.icon = Some(b.kind);
-            Some(c)
+            c.offline = !b.online;
+            c.charging = b.online && b.charging;
+            c
         })
         .collect();
     if !devs.is_empty() {
         sections.push(Section { title: "Periféricos".into(), accent: DEV_ACCENT, usage: None, cells: devs });
     }
 
-    Model { fps: r.fps, hist: hist.to_vec(), show_graph: cfg.panel_graph, sections }
+    Model { fps: r.fps, fps_desktop: r.fps_desktop, hist: hist.to_vec(), show_graph: cfg.panel_graph, sections }
 }
 
 // ------------------------------------------------------------------ pintura
@@ -176,6 +204,15 @@ struct Painter {
     scale: f32,
     /// Passagem só para medir a altura: nada é desenhado.
     dry: bool,
+    /// Tempo em segundos, para as animações (ícone pulsando enquanto carrega).
+    anim: f32,
+}
+
+/// Mistura duas cores (`t` = 0 devolve `a`, 1 devolve `b`).
+fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    let t = t.clamp(0.0, 1.0);
+    let m = |x: u32, y: u32| (x as f32 + (y as f32 - x as f32) * t).round() as u32;
+    (m(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
 }
 
 fn over(d: u32, rgb: Rgb, a: f32) -> u32 {
@@ -379,8 +416,17 @@ impl Painter {
     }
 
     fn fill_rr(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, rgb: Rgb) {
+        self.fill_rr_a(x, y, w, h, r, rgb, 1.0);
+    }
+
+    fn fill_rr_a(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, rgb: Rgb, alpha: f32) {
         let (cx, cy, hx, hy) = (x + w / 2.0, y + h / 2.0, w / 2.0, h / 2.0);
-        self.shape_f(x, y, x + w, y + h, rgb, 1.0, move |px, py| cvg(rr_d(px, py, cx, cy, hx, hy, r)));
+        self.shape_f(x, y, x + w, y + h, rgb, alpha, move |px, py| cvg(rr_d(px, py, cx, cy, hx, hy, r)));
+    }
+
+    /// Pulso suave de 0 a 1 (período de 1,6 s) para animar o que está carregando.
+    fn pulse(&self) -> f32 {
+        0.5 + 0.5 * (self.anim * std::f32::consts::TAU / 1.6).sin()
     }
 
     /// Contorno (traço) de um retângulo arredondado.
@@ -393,11 +439,13 @@ impl Painter {
     }
 
     /// Ícone de periférico em traço fino, centrado em (`cx`, `cy`) e com altura ~`s`.
-    /// `charging` acrescenta um ponto verde no canto.
+    /// `charging` faz o ícone pulsar em direção ao verde e acrescenta um ponto verde pulsando no canto.
     fn icon(&mut self, kind: Kind, cx: f32, cy: f32, s: f32, rgb: Rgb, charging: bool) {
         if self.dry {
             return;
         }
+        let pulse = if charging { self.pulse() } else { 0.0 };
+        let rgb = if charging { mix(rgb, GOOD, 0.75 * pulse) } else { rgb };
         let sw = (s * 0.1).max(1.25);
         match kind {
             Kind::Mouse => {
@@ -434,9 +482,61 @@ impl Painter {
             }
         }
         if charging {
-            let (d, w) = (0.26 * s, icon_width(kind, s));
-            self.fill_rr(cx + w / 2.0 - d * 0.6, cy - 0.5 * s - d * 0.2, d, d, d / 2.0, GOOD);
+            let (d, w) = (0.26 * s * (0.8 + 0.4 * pulse), icon_width(kind, s));
+            self.fill_rr_a(cx + w / 2.0 - d * 0.6, cy - 0.5 * s - d * 0.2, d, d, d / 2.0, GOOD, 0.55 + 0.45 * pulse);
         }
+    }
+
+    /// Ícone de CPU (chip com pinos) ou de GPU (placa de vídeo com ventoinha), em traço fino.
+    fn metric_icon(&mut self, m: MetricIcon, cx: f32, cy: f32, s: f32, rgb: Rgb) {
+        if self.dry {
+            return;
+        }
+        let sw = (s * 0.1).max(1.25);
+        match m {
+            MetricIcon::Cpu => {
+                let d = 0.6 * s;
+                self.ring_rr(cx - d / 2.0, cy - d / 2.0, d, d, 0.1 * s, sw, rgb);
+                let c = 0.22 * s;
+                self.fill_rr(cx - c / 2.0, cy - c / 2.0, c, c, 0.04 * s, rgb);
+                let (pin, off) = (0.16 * s, 0.14 * s);
+                for k in [-1.0f32, 1.0] {
+                    self.fill_rr(cx + k * off - sw / 2.0, cy - d / 2.0 - pin, sw, pin, sw / 2.0, rgb); // topo
+                    self.fill_rr(cx + k * off - sw / 2.0, cy + d / 2.0, sw, pin, sw / 2.0, rgb); // base
+                    self.fill_rr(cx - d / 2.0 - pin, cy + k * off - sw / 2.0, pin, sw, sw / 2.0, rgb); // esquerda
+                    self.fill_rr(cx + d / 2.0, cy + k * off - sw / 2.0, pin, sw, sw / 2.0, rgb); // direita
+                }
+            }
+            MetricIcon::Gpu => {
+                let (w, h) = (1.2 * s, 0.62 * s);
+                let by = cy - 0.05 * s; // centro do corpo da placa
+                self.ring_rr(cx - w / 2.0, by - h / 2.0, w, h, 0.1 * s, sw, rgb);
+                let (fx, fd) = (cx + 0.2 * s, 0.4 * s);
+                self.ring_rr(fx - fd / 2.0, by - fd / 2.0, fd, fd, fd / 2.0, sw, rgb); // ventoinha
+                let hub = 0.12 * s;
+                self.fill_rr(fx - hub / 2.0, by - hub / 2.0, hub, hub, hub / 2.0, rgb);
+                for k in 0..2 {
+                    // aletas do dissipador, à esquerda
+                    self.fill_rr(cx - 0.46 * s + k as f32 * 0.16 * s, by - 0.14 * s, sw, 0.28 * s, sw / 2.0, rgb);
+                }
+                self.fill_rr(cx - 0.5 * s, by + h / 2.0 + 0.05 * s, 0.6 * s, sw, sw / 2.0, rgb); // conector
+            }
+        }
+    }
+}
+
+/// Ícones das métricas da barra.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum MetricIcon {
+    Cpu,
+    Gpu,
+}
+
+/// Largura ocupada por um ícone de métrica de tamanho `s`.
+pub fn metric_icon_width(m: MetricIcon, s: f32) -> f32 {
+    match m {
+        MetricIcon::Cpu => 0.92 * s,
+        MetricIcon::Gpu => 1.2 * s,
     }
 }
 
@@ -450,6 +550,7 @@ fn draw(p: &mut Painter, m: &Model) -> i32 {
 
     // Cabeçalho: FPS grande + tempo de quadro.
     let fps_col = match m.fps {
+        Some(_) if m.fps_desktop => MUTED, // desktop: neutro, não é "FPS baixo de jogo"
         Some(f) if f >= 60 => GOOD,
         Some(f) if f >= 30 => WARN,
         Some(_) => BAD,
@@ -458,8 +559,12 @@ fn draw(p: &mut Painter, m: &Model) -> i32 {
     let base = y + px(40.0);
     let fps_txt = m.fps.map_or("--".to_string(), |f| f.to_string());
     let wv = p.text(pad, base, &fps_txt, FontKind::Hero, if m.fps.is_some() { TEXT } else { MUTED });
-    p.text(pad + wv + px(6.0), base, "FPS", FontKind::Unit, fps_col);
-    if let Some(f) = m.fps.filter(|&f| f > 0) {
+    let wf = p.text(pad + wv + px(6.0), base, if m.fps_desktop { "Hz" } else { "FPS" }, FontKind::Unit, fps_col);
+    if m.fps_desktop {
+        p.text(pad + wv + px(6.0) + wf + px(6.0), base, "tela", FontKind::Unit, MUTED);
+    }
+    // O tempo de quadro só faz sentido para FPS de verdade, não para a taxa da tela.
+    if let Some(f) = m.fps.filter(|&f| f > 0 && !m.fps_desktop) {
         let wu = p.text_right(width - pad, base, "ms", FontKind::Unit, MUTED);
         p.text_right(width - pad - wu - px(4.0), base, &format!("{:.1}", 1000.0 / f as f32), FontKind::Value, TEXT);
     }
@@ -500,7 +605,8 @@ fn draw(p: &mut Painter, m: &Model) -> i32 {
             let cy = y + (j as i32 / 2) * px(42.0);
             if let Some(kind) = c.icon {
                 let s = px(16.0) as f32;
-                p.icon(kind, cx as f32 + icon_width(kind, s) / 2.0, cy as f32 + px(5.0) as f32, s, ICON_COLOR, false);
+                let col = if c.offline { BAD } else { ICON_COLOR };
+                p.icon(kind, cx as f32 + icon_width(kind, s) / 2.0, cy as f32 + px(5.0) as f32, s, col, c.charging);
             } else {
                 p.text(cx, cy + px(10.0), &c.label, FontKind::Label, MUTED);
             }
@@ -563,8 +669,8 @@ fn make_font(dc: HDC, px: i32, weight: i32, display: bool) -> Font {
     }
 }
 
-pub fn render(m: &Model, scale: f32, opacity_pct: u32) -> Option<Canvas> {
-    let mut dry = Painter { dc: HDC::default(), out: null_mut(), cov: null_mut(), w: 0, h: 0, fonts: Vec::new(), scale, dry: true };
+pub fn render(m: &Model, scale: f32, opacity_pct: u32, anim: f32) -> Option<Canvas> {
+    let mut dry = Painter { dc: HDC::default(), out: null_mut(), cov: null_mut(), w: 0, h: 0, fonts: Vec::new(), scale, dry: true, anim };
     let height = draw(&mut dry, m);
     let width = dry.px(WIDTH);
 
@@ -592,7 +698,7 @@ pub fn render(m: &Model, scale: f32, opacity_pct: u32) -> Option<Canvas> {
             make_font(cov_dc, px(12.0), 500, false), // Unit
         ];
 
-        let mut p = Painter { dc: cov_dc, out, cov, w: width, h: height, fonts, scale, dry: false };
+        let mut p = Painter { dc: cov_dc, out, cov, w: width, h: height, fonts, scale, dry: false, anim };
         p.card(opacity_pct);
         draw(&mut p, m);
 
@@ -612,7 +718,10 @@ pub fn render(m: &Model, scale: f32, opacity_pct: u32) -> Option<Canvas> {
 /// Itens de uma linha da barra: texto simples ou um periférico (ícone + porcentagem).
 pub enum BarItem {
     Text(String),
-    Device { kind: Kind, percent: u32, charging: bool },
+    /// Métrica com ícone (CPU ou GPU) no lugar da palavra.
+    Metric { icon: MetricIcon, text: String },
+    /// Periférico. Desligado (`online: false`): vermelho, com a última porcentagem lida (`None` = nunca lida).
+    Device { kind: Kind, percent: Option<u32>, charging: bool, online: bool },
 }
 
 fn text_width(dc: HDC, s: &str) -> i32 {
@@ -625,8 +734,9 @@ fn text_width(dc: HDC, s: &str) -> i32 {
 }
 
 /// Desenha as linhas da barra (texto + ícones de periféricos) sobre fundo transparente.
-/// Bateria baixa (≤ 30 %) deixa o ícone e o número em âmbar; ≤ 15 %, em vermelho.
-pub fn render_bar(lines: &[Vec<BarItem>], font_px: i32, light_text: bool) -> Option<Canvas> {
+/// Bateria baixa (≤ 30 %) deixa o ícone e o número em âmbar; ≤ 15 % ou desligado, em vermelho.
+/// `anim` (segundos) anima o que está carregando.
+pub fn render_bar(lines: &[Vec<BarItem>], font_px: i32, light_text: bool, anim: f32) -> Option<Canvas> {
     unsafe {
         let screen = GetDC(None);
         let meas = CreateCompatibleDC(Some(screen));
@@ -636,11 +746,14 @@ pub fn render_bar(lines: &[Vec<BarItem>], font_px: i32, light_text: bool) -> Opt
         let gap_item = em.round() as i32;
         let gap_icon = (em * 0.3).round() as i32;
         let padx = (em * 0.5).round() as i32;
-        let dev_text = |p: u32| format!("{p}%");
+        let dev_text = |p: Option<u32>| p.map_or("--".to_string(), |v| format!("{v}%"));
 
         let item_w = |it: &BarItem| -> i32 {
             match it {
                 BarItem::Text(s) => text_width(meas, s),
+                BarItem::Metric { icon, text } => {
+                    metric_icon_width(*icon, icon_s).ceil() as i32 + gap_icon + text_width(meas, text)
+                }
                 BarItem::Device { kind, percent, .. } => {
                     icon_width(*kind, icon_s).ceil() as i32 + gap_icon + text_width(meas, &dev_text(*percent))
                 }
@@ -678,7 +791,7 @@ pub fn render_bar(lines: &[Vec<BarItem>], font_px: i32, light_text: bool) -> Opt
         SetBkMode(cov_dc, TRANSPARENT);
         SetTextColor(cov_dc, COLORREF(0x00FF_FFFF));
 
-        let mut p = Painter { dc: cov_dc, out, cov, w: width, h: height, fonts: vec![font; 5], scale: 1.0, dry: false };
+        let mut p = Painter { dc: cov_dc, out, cov, w: width, h: height, fonts: vec![font; 5], scale: 1.0, dry: false, anim };
         let text_col: Rgb = if light_text { (0xF2, 0xF2, 0xF2) } else { (0x20, 0x20, 0x20) };
 
         for (li, line) in lines.iter().enumerate() {
@@ -690,10 +803,25 @@ pub fn render_bar(lines: &[Vec<BarItem>], font_px: i32, light_text: bool) -> Opt
                         let w = p.text(x, base, s, FontKind::Value, text_col);
                         x += w + gap_item;
                     }
-                    BarItem::Device { kind, percent, charging } => {
-                        let col = if *percent <= 15 { BAD } else if *percent <= 30 { WARN } else { text_col };
+                    BarItem::Metric { icon, text } => {
+                        let iw = metric_icon_width(*icon, icon_s);
+                        p.metric_icon(*icon, x as f32 + iw / 2.0, base as f32 - em * 0.36, icon_s, text_col);
+                        x += iw.ceil() as i32 + gap_icon;
+                        let w = p.text(x, base, text, FontKind::Value, text_col);
+                        x += w + gap_item;
+                    }
+                    BarItem::Device { kind, percent, charging, online } => {
+                        let col = if !*online {
+                            BAD // desligado: vermelho, com a última porcentagem lida
+                        } else {
+                            match percent {
+                                Some(p) if *p <= 15 => BAD,
+                                Some(p) if *p <= 30 => WARN,
+                                _ => text_col,
+                            }
+                        };
                         let iw = icon_width(*kind, icon_s);
-                        p.icon(*kind, x as f32 + iw / 2.0, base as f32 - em * 0.36, icon_s, col, *charging);
+                        p.icon(*kind, x as f32 + iw / 2.0, base as f32 - em * 0.36, icon_s, col, *charging && *online);
                         x += iw.ceil() as i32 + gap_icon;
                         let w = p.text(x, base, &dev_text(*percent), FontKind::Value, col);
                         x += w + gap_item;
