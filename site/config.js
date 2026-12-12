@@ -5,7 +5,8 @@ window.SENSORYX_SITE = {
   wingetReady: false,
   /* Mesmos valores da aba "Apoie o criador" do programa (src/support.rs). */
   pixKey: "contato@pedrotx.com.br",
-  pixName: "PEDROTX SERVICES",
+  pixName: "Pedro Henrique de Lisboa Teixeira",
+  pixBank: "Nubank",
   donateUrl: "https://ko-fi.com/pedrotx",
   donateLabel: "Ko-fi"
 };

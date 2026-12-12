@@ -431,7 +431,7 @@ function support(){
   $('#sup-pix').style.display=p.pix?'':'none';
   $('#sup-donate').style.display=p.donateUrl?'':'none';
   $('#sup-money').style.display=(p.pix||p.donateUrl)?'':'none';
-  if(p.pix){$('#sup-pixkey').textContent=p.pix;$('#sup-pixname').textContent=p.pixName?'Recebedor: '+p.pixName:''}
+  if(p.pix){$('#sup-pixkey').textContent=p.pix;$('#sup-pixname').textContent=[p.pixName&&'Recebedor: '+p.pixName,p.pixBank&&'Banco: '+p.pixBank].filter(Boolean).join(' · ')}
   if(p.donateUrl){$('#sup-dtitle').textContent=p.donateLabel||'Doação'}
 }
 const OPEN={repo:()=>ENV.support.repo,site:()=>ENV.support.site,issues:()=>ENV.support.repo+'/issues/new'};

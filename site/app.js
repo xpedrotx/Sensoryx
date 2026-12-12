@@ -47,7 +47,7 @@
   if (C.pixKey) {
     $("#sup-pix").classList.remove("hide");
     $("#sup-pixkey").textContent = C.pixKey;
-    $("#sup-pixname").textContent = C.pixName ? "Recebedor: " + C.pixName : "";
+    $("#sup-pixname").textContent = [C.pixName && "Recebedor: " + C.pixName, C.pixBank && "Banco: " + C.pixBank].filter(Boolean).join(" · ");
     $("#sup-copy").addEventListener("click", function () {
       var b = $("#sup-copy"), ok = function () { b.textContent = "Copiado!"; setTimeout(function () { b.textContent = "Copiar chave"; }, 1800); };
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(C.pixKey).then(ok);

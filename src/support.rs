@@ -5,7 +5,9 @@
 /// Chave Pix (CPF/CNPJ, e-mail, telefone ou chave aleatória). Vazio = o cartão do Pix não aparece.
 pub const PIX_KEY: &str = "contato@pedrotx.com.br";
 /// Nome do recebedor exibido junto da chave (opcional).
-pub const PIX_NAME: &str = "PEDROTX SERVICES";
+pub const PIX_NAME: &str = "Pedro Henrique de Lisboa Teixeira";
+/// Banco da chave Pix (opcional).
+pub const PIX_BANK: &str = "Nubank";
 /// Página do Ko-fi ou do Buy Me a Coffee (https://...). Vazio = o botão não aparece.
 pub const DONATE_URL: &str = "https://ko-fi.com/pedrotx";
 /// Texto do botão de doação (ex.: "Ko-fi" ou "Buy Me a Coffee").
@@ -40,9 +42,10 @@ pub fn to_json() -> String {
         s.replace('\\', "\\\\").replace('"', "\\\"")
     }
     format!(
-        "{{pix:\"{}\",pixName:\"{}\",donateUrl:\"{}\",donateLabel:\"{}\",repo:\"{}\",site:\"{}\"}}",
+        "{{pix:\"{}\",pixName:\"{}\",pixBank:\"{}\",donateUrl:\"{}\",donateLabel:\"{}\",repo:\"{}\",site:\"{}\"}}",
         esc(PIX_KEY),
         esc(PIX_NAME),
+        esc(PIX_BANK),
         if DONATE_URL.starts_with("https://") { esc(DONATE_URL) } else { String::new() },
         esc(DONATE_LABEL),
         REPO_URL,
