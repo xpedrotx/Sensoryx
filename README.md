@@ -48,6 +48,13 @@ O instalador precisa da pasta `vendor/` (não versionada) com os módulos do Paw
 - A aba **Atualizações** da tela de configurações consulta a última versão publicada nesse repositório
   e só baixa o instalador se o hash SHA-256 (arquivo `SHA256SUMS.txt` do release) conferir.
 
+## Code signing policy
+
+As versões **ainda não têm assinatura digital**, então o SmartScreen do Windows pode mostrar "editor
+desconhecido"; confira o SHA-256 do `SHA256SUMS.txt` de cada release. Um pedido de assinatura gratuita ao
+SignPath Foundation está pendente. Veja a [política de assinatura de código](CODE_SIGNING_POLICY.md)
+(equipe, como os releases são construídos e privacidade).
+
 ## Licença
 
 [MIT](LICENSE) © 2026 PEDROTX SERVICES. Componentes de terceiros: veja [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

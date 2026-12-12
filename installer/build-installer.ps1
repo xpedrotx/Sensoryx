@@ -3,6 +3,8 @@
 #   vendor\pawnio-modules\*.bin + COPYING  (https://github.com/namazso/PawnIO.Modules/releases)
 #   vendor\pawnio-modules-src\*.p          (codigo-fonte dos modulos, mesma versao)
 #   vendor\pawnio-license\COPYING-PawnIO-GPL2.txt
+# -SkipBuild: usa o target\release\sensoryx.exe ja existente (o CI troca pelo .exe assinado antes).
+param([switch]$SkipBuild)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
@@ -23,8 +25,12 @@ if (-not $m) { throw "Nao achei a versao no Cargo.toml" }
 $version = $m.Matches[0].Groups[1].Value
 Write-Host "Versao: $version"
 
-cargo build --release
-if ($LASTEXITCODE -ne 0) { throw "cargo build falhou" }
+if ($SkipBuild) {
+  if (-not (Test-Path "target\release\sensoryx.exe")) { throw "-SkipBuild, mas target\release\sensoryx.exe nao existe" }
+} else {
+  cargo build --release --locked
+  if ($LASTEXITCODE -ne 0) { throw "cargo build falhou" }
+}
 
 $iscc = @(
   "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",

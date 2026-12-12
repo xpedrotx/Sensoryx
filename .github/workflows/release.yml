@@ -1,0 +1,167 @@
+# Compila o Sensoryx e gera o instalador + SHA256SUMS.txt.
+#
+# - Sem credenciais do SignPath configuradas, gera tudo SEM assinatura (artefato "sensoryx-release-files").
+# - Com as variaveis/segredos do SignPath (veja docs/signing-setup.md), assina o .exe e o instalador.
+#
+# Dispara ao empurrar uma tag "v*" (ex.: v0.1.1) ou manualmente (Actions > release > Run workflow).
+# As actions estao fixadas por COMMIT (a versao esta no comentario) para o build ser reproduzivel.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read # o conector do SignPath le os detalhes do job e baixa os artefatos
+    env:
+      SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && 'true' || 'false' }}
+    steps:
+      - name: Baixar o codigo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Conferir que a tag bate com a versao do Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "A tag $env:GITHUB_REF_NAME nao corresponde a versao $v do Cargo.toml" }
+          Write-Host "Versao $v"
+
+      - name: Preparar o Rust
+        shell: pwsh
+        run: |
+          rustup update stable --no-self-update
+          rustc --version
+          cargo --version
+
+      - name: Testes
+        shell: pwsh
+        run: cargo test --locked
+
+      - name: Compilar (release)
+        shell: pwsh
+        run: cargo build --release --locked
+
+      # ---------------------------------------------------------------- assinatura do .exe
+      - name: Separar o .exe para assinatura
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force unsigned-exe | Out-Null
+          Copy-Item target\release\sensoryx.exe unsigned-exe\
+
+      - name: Guardar o .exe sem assinatura
+        id: upload-exe
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sensoryx-exe-unsigned
+          path: unsigned-exe/sensoryx.exe
+          if-no-files-found: error
+
+      - name: Assinar o .exe (SignPath)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
+        with:
+          connector-url: ${{ vars.SIGNPATH_CONNECTOR_URL }}
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: Sensoryx
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: exe
+          github-artifact-id: ${{ steps.upload-exe.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-exe
+
+      - name: Usar o .exe assinado e conferir a assinatura
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          Copy-Item signed-exe\sensoryx.exe target\release\sensoryx.exe -Force
+          $sig = Get-AuthenticodeSignature target\release\sensoryx.exe
+          Write-Host "Assinatura: $($sig.Status) - $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { throw "O sensoryx.exe nao tem assinatura valida" }
+
+      # ---------------------------------------------------------------- instalador
+      - name: Baixar as dependencias do instalador (SHA-256 fixado)
+        shell: pwsh
+        run: ./installer/fetch-vendor.ps1
+
+      - name: Instalar o Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Gerar o instalador
+        shell: pwsh
+        run: ./installer/build-installer.ps1 -SkipBuild
+
+      - name: Separar o instalador para assinatura
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem installer\Output\SensoryxSetup-*.exe | Select-Object -First 1
+          if (-not $setup) { throw "Instalador nao encontrado" }
+          Add-Content -Path $env:GITHUB_ENV -Value "SETUP_NAME=$($setup.Name)"
+          New-Item -ItemType Directory -Force unsigned-setup | Out-Null
+          Copy-Item $setup.FullName unsigned-setup\
+
+      - name: Guardar o instalador sem assinatura
+        id: upload-setup
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sensoryx-setup-unsigned
+          path: unsigned-setup/*.exe
+          if-no-files-found: error
+
+      - name: Assinar o instalador (SignPath)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
+        with:
+          connector-url: ${{ vars.SIGNPATH_CONNECTOR_URL }}
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: Sensoryx
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.upload-setup.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-setup
+
+      - name: Usar o instalador assinado e conferir a assinatura
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          Copy-Item "signed-setup\$env:SETUP_NAME" "installer\Output\$env:SETUP_NAME" -Force
+          $sig = Get-AuthenticodeSignature "installer\Output\$env:SETUP_NAME"
+          Write-Host "Assinatura: $($sig.Status) - $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { throw "O instalador nao tem assinatura valida" }
+
+      # ---------------------------------------------------------------- hash e saida
+      - name: Gerar o SHA256SUMS.txt do arquivo final
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem installer\Output\SensoryxSetup-*.exe | Select-Object -First 1
+          $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("installer\Output\SHA256SUMS.txt", "$hash  $($setup.Name)`n", (New-Object System.Text.UTF8Encoding($false)))
+          Write-Host "$hash  $($setup.Name)"
+
+      - name: Guardar os arquivos do release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sensoryx-release-files
+          path: |
+            installer/Output/SensoryxSetup-*.exe
+            installer/Output/SHA256SUMS.txt
+          if-no-files-found: error
