@@ -1,4 +1,4 @@
-// No release não abre console; em debug mantém para ver mensagens.
+﻿// No release não abre console; em debug mantém para ver mensagens.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
@@ -36,12 +36,6 @@ fn main() {
     #[cfg(debug_assertions)]
     if std::env::args().any(|a| a == "--adc") {
         hidpp::debug_watch_adc(130);
-        return;
-    }
-
-    #[cfg(debug_assertions)]
-    if std::env::args().any(|a| a == "--listen") {
-        hidpp::debug_listen(120);
         return;
     }
 
@@ -87,28 +81,21 @@ fn main() {
         std::thread::spawn(move || {
             // O registro guarda a última leitura de cada aparelho: se ele desligar, a lista continua
             // com a última porcentagem, marcada como desligada (vermelho na barra).
-            // Descoberta completa a cada 10 s (só testa posições ainda desconhecidas, com tempo curto) e, entre uma e
-            // outra, releitura rápida a cada 2 s dos aparelhos conhecidos (inclusive os desligados). Quando o receptor
-            // avisa que um aparelho ligou ou desligou, o app reage na hora.
-            const FULL_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+            // Descoberta completa a cada 30 s (lenta: testa todas as posições do receptor) e, entre uma e
+            // outra, releitura rápida a cada 2 s só dos aparelhos conhecidos, para o "carregando" e a
+            // porcentagem aparecerem logo.
+            const FULL_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
             let mut tracker = hidpp::Tracker::default();
             let mut targets = Vec::new();
             let mut last_full: Option<std::time::Instant> = None;
-            // Avisos do receptor (aparelho ligou/desligou): reagem na hora, sem esperar a releitura.
-            let (tx, rx) = std::sync::mpsc::channel();
-            hidpp::watch_receivers(tx);
-            let mut fast_until: Option<std::time::Instant> = None; // releitura mais frequente logo após ligar
-            let mut publish_now = false; // publica o estado atual sem reler (depois de um aviso de desligar)
             // Só em debug: SENSORYX_LOG=<arquivo> registra, com hora, cada mudança do que o app publica.
             #[cfg(debug_assertions)]
             let log_path = std::env::var("SENSORYX_LOG").ok();
             #[cfg(debug_assertions)]
             let mut prev: Vec<(String, bool, bool, Option<u8>)> = Vec::new();
             loop {
-                let list = if std::mem::take(&mut publish_now) {
-                    tracker.refresh(Vec::new())
-                } else if last_full.is_none_or(|t| t.elapsed() >= FULL_EVERY) {
-                    let scan = hidpp::scan_full(&targets);
+                let list = if last_full.is_none_or(|t| t.elapsed() >= FULL_EVERY) {
+                    let scan = hidpp::scan_full();
                     targets = scan.targets;
                     last_full = Some(std::time::Instant::now());
                     tracker.update(scan.batteries)
@@ -128,29 +115,7 @@ fn main() {
                     }
                 }
                 *batteries.lock().unwrap() = list;
-                let wait = if fast_until.is_some_and(|t| std::time::Instant::now() < t) {
-                    std::time::Duration::from_millis(400)
-                } else {
-                    std::time::Duration::from_secs(2)
-                };
-                if let Ok(first) = rx.recv_timeout(wait) {
-                    let mut events = vec![first];
-                    while let Ok(e) = rx.try_recv() {
-                        events.push(e);
-                    }
-                    for ev in events {
-                        if ev.connected {
-                            // Acabou de ligar: relê a cada 0,4 s por alguns segundos até ele responder.
-                            fast_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(8));
-                        } else {
-                            for t in targets.iter().filter(|t| t.is_on_receiver_slot(ev.idx)) {
-                                let (name, kind) = t.id();
-                                tracker.mark_offline(name, kind);
-                            }
-                            publish_now = true;
-                        }
-                    }
-                }
+                std::thread::sleep(std::time::Duration::from_secs(2));
             }
         });
     }

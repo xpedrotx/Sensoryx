@@ -1,3 +1,7 @@
 /target
 /vendor
 /installer/Output
+
+/web/node_modules
+/web/dist
+/web/dist-server

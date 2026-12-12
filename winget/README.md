@@ -29,7 +29,7 @@ A saída fica em `winget\manifests\p\PEDROTXSERVICES\Sensoryx\0.1.0\`.
    `winget install --manifest manifests\p\PEDROTXSERVICES\Sensoryx\0.1.0`.
 6. Faça o commit, o push e abra o **pull request** para `microsoft/winget-pkgs`. O robô de validação
    comenta o resultado no próprio pull request.
-7. Quando for aprovado, mude `wingetReady: true` em `site\config.js` para o site mostrar o comando.
+7. Quando for aprovado, mude `wingetReady: true` em `web\src\config.js` para o site mostrar o comando.
 
 ## Pontos de atenção
 

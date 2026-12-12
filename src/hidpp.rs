@@ -31,88 +31,71 @@ pub struct Battery {
     pub online: bool,
 }
 
-/// Releituras rápidas seguidas sem resposta até considerar um aparelho desligado. Mouse e teclado sem fio
-/// não avisam que desligaram: simplesmente param de responder. Com a releitura a cada ~2 s, 2 faltas seguidas
-/// (cerca de 5 s) separam "desligou" de "só demorou a acordar" sem deixar o vermelho para 1 minuto depois.
+/// Varreduras seguidas sem resposta até considerar um aparelho desligado (evita piscar vermelho
+/// quando o mouse só demora a acordar).
 const MISS_LIMIT: u32 = 2;
-
-/// Resultado de uma releitura rápida de um aparelho conhecido.
-pub struct Probe {
-    pub battery: Battery,
-    /// `false` = o aparelho nem respondeu ao protocolo (típico de mouse/teclado desligado atrás do receptor).
-    pub answered: bool,
-}
 
 /// Lembra os aparelhos já vistos para manter a última porcentagem quando eles desligam.
 #[derive(Default)]
 pub struct Tracker {
-    entries: Vec<(Battery, u32)>, // (último estado, releituras seguidas sem resposta)
+    entries: Vec<(Battery, u32)>, // (último estado, varreduras seguidas sem resposta)
 }
 
 impl Tracker {
-    fn find(&mut self, b: &Battery) -> Option<&mut (Battery, u32)> {
-        self.entries.iter_mut().find(|(k, _)| k.name == b.name && k.kind == b.kind)
-    }
-
-    /// O receptor avisou que o aparelho saiu do ar: desligado na hora, mantendo a última porcentagem.
-    pub fn mark_offline(&mut self, name: &str, kind: Kind) {
-        if let Some((known, misses)) = self.entries.iter_mut().find(|(k, _)| k.name == name && k.kind == kind) {
-            known.online = false;
-            known.charging = false;
-            *misses = MISS_LIMIT;
-        }
-    }
-
-    /// Resultado da descoberta completa: só traz aparelhos novos  (os já conhecidos são lidos pela releitura
-    /// rápida). Quem não aparece aqui não muda de estado.
+    /// Atualiza com o resultado de uma varredura e devolve a lista completa a exibir.
     pub fn update(&mut self, found: Vec<Battery>) -> Vec<Battery> {
-        for f in found {
-            match self.find(&f) {
-                Some((known, misses)) => {
-                    if f.online {
-                        *known = f;
-                        *misses = 0;
-                    } else {
-                        known.online = false;
-                        known.charging = false;
-                        *misses = MISS_LIMIT;
-                    }
+        let same = |a: &Battery, b: &Battery| a.name == b.name && a.kind == b.kind;
+        for (known, misses) in self.entries.iter_mut() {
+            match found.iter().find(|f| same(f, known)) {
+                Some(f) if f.online => {
+                    *known = f.clone();
+                    *misses = 0;
+                }
+                // Responde ao protocolo mas não informa bateria (ex.: headset desligado atrás do dongle).
+                Some(_) => {
+                    known.online = false;
+                    known.charging = false;
+                    *misses = MISS_LIMIT;
                 }
                 None => {
-                    let misses = if f.online { 0 } else { MISS_LIMIT };
-                    self.entries.push((f, misses));
+                    *misses += 1;
+                    if *misses >= MISS_LIMIT {
+                        known.online = false;
+                        known.charging = false;
+                    }
                 }
+            }
+        }
+        for f in found {
+            if !self.entries.iter().any(|(k, _)| same(k, &f)) {
+                let misses = if f.online { 0 } else { MISS_LIMIT };
+                self.entries.push((f, misses));
             }
         }
         self.entries.iter().map(|(b, _)| b.clone()).collect()
     }
 
-    /// Releitura rápida dos aparelhos conhecidos, a cada poucos segundos:
-    /// - respondeu com bateria: atualiza porcentagem e "carregando";
-    /// - respondeu sem bateria (headset desligado atrás do dongle): desligado na hora;
-    /// - não respondeu: desligado depois de [`MISS_LIMIT`] faltas seguidas.
-    /// Em todos os casos desligado mantém a última porcentagem. Aparelho desconhecido é ignorado.
-    pub fn refresh(&mut self, probes: Vec<Probe>) -> Vec<Battery> {
-        for p in probes {
-            let Some((known, misses)) = self.find(&p.battery) else { continue };
-            if p.answered && p.battery.online {
-                *known = p.battery;
-                *misses = 0;
-            } else if p.answered {
-                known.online = false;
-                known.charging = false;
-                *misses = MISS_LIMIT;
-            } else {
-                *misses += 1;
-                if *misses >= MISS_LIMIT {
+    /// Releitura rápida: atualiza só o que respondeu (porcentagem e carregando). Aparelho que não respondeu
+    /// **não** conta como falta (as releituras são a cada poucos segundos); só a descoberta completa
+    /// ([`Tracker::update`]) decide que um aparelho foi desligado. Aparelho ainda desconhecido é ignorado.
+    pub fn refresh(&mut self, quick: Vec<Battery>) -> Vec<Battery> {
+        for q in quick {
+            if let Some((known, misses)) = self.entries.iter_mut().find(|(k, _)| k.name == q.name && k.kind == q.kind) {
+                if q.online {
+                    *known = q;
+                    *misses = 0;
+                } else {
+                    // Responde ao protocolo mas não informa bateria: desligado, mantém a última leitura.
                     known.online = false;
                     known.charging = false;
+                    *misses = MISS_LIMIT;
                 }
             }
         }
         self.entries.iter().map(|(b, _)| b.clone()).collect()
     }
 }
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     Keyboard,
@@ -407,29 +390,6 @@ pub fn debug_watch_adc(seconds: u32) {
     println!("headset não encontrado");
 }
 
-/// Diagnóstico (`--listen`): escuta, sem enviar nada, tudo o que as coleções HID++ publicam por conta própria
-/// (avisos de ligar/desligar, bateria, etc.), com a hora de cada relatório.
-#[cfg(debug_assertions)]
-pub fn debug_listen(seconds: u32) {
-    let mut devs: Vec<(String, Dev)> = Vec::new();
-    for path in hid_paths() {
-        let Some((info, in_len, out_len)) = inspect(&path) else { continue };
-        let Some(dev) = open(&path, in_len, out_len) else { continue };
-        let label = format!("{}{}", if info.is_receiver { "receptor" } else { "direto" }, if out_len == 7 { "/curto" } else { "/longo" });
-        devs.push((label, dev));
-    }
-    println!("escutando {} coleção(ões) por {seconds} s (ligue/desligue o mouse agora)...", devs.len());
-    let t0 = std::time::Instant::now();
-    while t0.elapsed().as_secs() < seconds as u64 {
-        for (label, dev) in &devs {
-            if let Some(r) = dev.read(40) {
-                let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-                println!("t={:>5.1}s ms={ms} {label:<15} {:02X?}", t0.elapsed().as_secs_f32(), &r[..r.len().min(12)]);
-            }
-        }
-    }
-    println!("fim");
-}
 /// Diagnóstico: lê registradores HID++ 1.0 do receptor pela coleção de relatórios curtos.
 #[cfg(debug_assertions)]
 fn debug_receiver_short(dev: &Dev) {
@@ -491,130 +451,40 @@ pub struct Target {
     kind: Kind,
 }
 
-impl Target {
-    /// Nome e tipo, para casar com a lista de aparelhos.
-    pub fn id(&self) -> (&str, Kind) {
-        (&self.name, self.kind)
-    }
-
-    /// `true` se este aparelho fica atrás de um receptor, na posição `idx`.
-    pub fn is_on_receiver_slot(&self, idx: u8) -> bool {
-        self.is_receiver && self.idx == idx
-    }
-}
-
-/// Aviso do receptor: o aparelho da posição `idx` ligou (`connected`) ou desligou/saiu do alcance.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LinkEvent {
-    pub idx: u8,
-    pub connected: bool,
-}
-
-/// Interpreta um relatório curto do receptor (HID++ 1.0, sub-id 0x41 "device connection"). O bit 0x40 do
-/// primeiro dado indica "sem link". Medido com o mouse PRO X2: `10 01 41 11 62` ao desligar e `10 01 41 11 A2` ao ligar.
-fn link_event(r: &[u8]) -> Option<LinkEvent> {
-    (r.len() >= 5 && r[0] == 0x10 && r[2] == 0x41 && (1..=6).contains(&r[1]))
-        .then(|| LinkEvent { idx: r[1], connected: r[4] & 0x40 == 0 })
-}
-
-/// Escuta os avisos de ligar/desligar dos receptores, numa thread própria, e os envia por `tx`.
-/// Isso torna instantâneo o que a releitura periódica só perceberia em alguns segundos. Se o receptor
-/// for desconectado e reconectado, a escuta recomeça sozinha.
-pub fn watch_receivers(tx: std::sync::mpsc::Sender<LinkEvent>) {
-    std::thread::spawn(move || loop {
-        let mut devs: Vec<Dev> = Vec::new();
-        for path in hid_paths() {
-            if let Some((info, in_len, out_len)) = inspect(&path) {
-                if info.is_receiver && out_len == 7 {
-                    if let Some(d) = open(&path, in_len, out_len) {
-                        devs.push(d);
-                    }
-                }
-            }
-        }
-        if devs.is_empty() {
-            std::thread::sleep(std::time::Duration::from_secs(5));
-            continue;
-        }
-        let mut quick_errors = 0;
-        loop {
-            let mut any = false;
-            for d in &devs {
-                let t0 = std::time::Instant::now();
-                match d.read(250) {
-                    Some(r) => {
-                        any = true;
-                        quick_errors = 0;
-                        if let Some(ev) = link_event(&r) {
-                            if tx.send(ev).is_err() {
-                                return; // o app encerrou
-                            }
-                        }
-                    }
-                    // Falha imediata (e não tempo esgotado): receptor removido.
-                    None if t0.elapsed() < std::time::Duration::from_millis(100) => quick_errors += 1,
-                    None => quick_errors = 0,
-                }
-            }
-            if !any && quick_errors > 0 {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-            if quick_errors >= 10 {
-                break; // reabre as coleções
-            }
-        }
-    });
-}
 /// Resultado da descoberta completa.
 pub struct Scan {
-    /// Aparelhos encontrados agora (os já conhecidos não são relidos aqui).
     pub batteries: Vec<Battery>,
-    /// Todos os aparelhos conhecidos: os de antes (mesmo que estejam desligados) mais os novos.
     pub targets: Vec<Target>,
 }
 
 /// Descoberta completa (lenta: testa todas as posições dos receptores). Só as baterias, para o `--probe`.
 pub fn scan() -> Vec<Battery> {
-    scan_full(&[]).batteries
+    scan_full().batteries
 }
 
-/// Releitura rápida dos aparelhos conhecidos (poucas dezenas de ms quando respondem): a porcentagem e o
-/// "carregando" aparecem logo, e um aparelho que parou de responder é percebido em poucos segundos.
-pub fn scan_quick(targets: &[Target]) -> Vec<Probe> {
+/// Releitura rápida dos aparelhos já conhecidos (poucas dezenas de ms), para o "carregando" e a
+/// porcentagem aparecerem logo. Aparelho que não responde é omitido: não dá para saber se está dormindo ou
+/// desligado, e quem decide isso é a descoberta completa.
+pub fn scan_quick(targets: &[Target]) -> Vec<Battery> {
     let mut out = Vec::new();
     for t in targets {
-        let silent = Probe {
-            battery: Battery { name: t.name.clone(), kind: t.kind, percent: None, charging: false, online: false },
-            answered: false,
-        };
-        let Some(dev) = open(&t.path, t.in_len, t.out_len) else {
-            out.push(silent);
-            continue;
-        };
-        let ping_ms = if t.is_receiver { 700 } else { 250 };
+        let Some(dev) = open(&t.path, t.in_len, t.out_len) else { continue };
+        let ping_ms = if t.is_receiver { 600 } else { 250 };
         if dev.call(t.idx, 0x00, 1, &[0, 0, 0x5A], ping_ms).is_none() {
-            out.push(silent);
             continue;
         }
-        out.push(Probe {
-            battery: match dev.battery(t.idx) {
-                Some((percent, charging)) => {
-                    Battery { name: t.name.clone(), kind: t.kind, percent: Some(percent), charging, online: true }
-                }
-                None => Battery { name: t.name.clone(), kind: t.kind, percent: None, charging: false, online: false },
-            },
-            answered: true,
+        out.push(match dev.battery(t.idx) {
+            Some((percent, charging)) => {
+                Battery { name: t.name.clone(), kind: t.kind, percent: Some(percent), charging, online: true }
+            }
+            None => Battery { name: t.name.clone(), kind: t.kind, percent: None, charging: false, online: false },
         });
     }
     out
 }
 
-/// Varre os dispositivos Logitech HID++. Os aparelhos em `known` não são testados de novo (a releitura
-/// rápida cuida deles) e continuam na lista mesmo desligados; só as posições ainda desconhecidas são
-/// testadas, com tempo curto, para um mouse ou teclado ligado depois ser achado logo. A primeira varredura
-/// (`known` vazio) espera mais, porque um aparelho em repouso demora a acordar.
-pub fn scan_full(known: &[Target]) -> Scan {
-    let first = known.is_empty();
+/// Varre todos os dispositivos Logitech HID++: a bateria de cada um e onde cada um foi encontrado.
+pub fn scan_full() -> Scan {
     let mut out: Vec<Battery> = Vec::new();
     let mut targets: Vec<Target> = Vec::new();
     for path in hid_paths() {
@@ -627,16 +497,9 @@ pub fn scan_full(known: &[Target]) -> Scan {
         }
         let indices: &[u8] = if info.is_receiver { &[1, 2, 3, 4, 5, 6] } else { &[0xFF, 0x00] };
         for &idx in indices {
-            if let Some(k) = known.iter().find(|k| k.path == path && k.idx == idx) {
-                targets.push(k.clone());
-                continue;
-            }
             // Ping (IRoot.getProtocolVersion): só segue se houver dispositivo respondendo.
-            let ping_ms = match (info.is_receiver, first) {
-                (true, true) => 1200,
-                (true, false) => 400,
-                (false, _) => 250,
-            };
+            // Dispositivo em repouso demora a acordar: receptores ganham mais tempo.
+            let ping_ms = if info.is_receiver { 1200 } else { 250 };
             if dev.call(idx, 0x00, 1, &[0, 0, 0x5A], ping_ms).is_none() {
                 #[cfg(debug_assertions)]
                 eprintln!("[hid] idx {idx:02X}: sem resposta");
@@ -684,6 +547,7 @@ pub fn scan_full(known: &[Target]) -> Scan {
     }
     Scan { batteries: out, targets }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -692,41 +556,28 @@ mod tests {
         Battery { name: name.into(), kind: Kind::Mouse, percent: pct, charging, online }
     }
 
-    fn probe(name: &str, pct: Option<u8>, charging: bool, online: bool, answered: bool) -> Probe {
-        Probe { battery: bat(name, pct, charging, online), answered }
-    }
-
     #[test]
-    fn mouse_that_stops_answering_goes_off_after_two_quick_misses_keeping_percent() {
+    fn keeps_last_percent_when_device_disappears() {
         let mut t = Tracker::default();
-        t.update(vec![bat("M", Some(73), false, true)]);
-
-        // 1ª falta: ainda online (pode só estar acordando).
-        let out = t.refresh(vec![probe("M", None, false, false, false)]);
+        let out = t.update(vec![bat("M", Some(73), false, true)]);
         assert!(out[0].online && out[0].percent == Some(73));
 
-        // 2ª seguida: desligado, mantém a última porcentagem.
-        let out = t.refresh(vec![probe("M", None, false, false, false)]);
+        // 1ª varredura sem resposta: ainda online (pode só estar acordando).
+        let out = t.update(vec![]);
+        assert!(out[0].online && out[0].percent == Some(73));
+
+        // 2ª seguida: desligado, mas mantém a última porcentagem.
+        let out = t.update(vec![]);
         assert!(!out[0].online && out[0].percent == Some(73));
     }
 
     #[test]
-    fn a_single_silent_probe_between_answers_does_not_turn_it_red() {
+    fn comes_back_online_with_fresh_reading() {
         let mut t = Tracker::default();
         t.update(vec![bat("M", Some(73), false, true)]);
-        t.refresh(vec![probe("M", None, false, false, false)]);
-        t.refresh(vec![probe("M", Some(73), false, true, true)]); // respondeu: zera as faltas
-        let out = t.refresh(vec![probe("M", None, false, false, false)]);
-        assert!(out[0].online);
-    }
-
-    #[test]
-    fn device_comes_back_online_with_fresh_reading_on_the_next_probe() {
-        let mut t = Tracker::default();
-        t.update(vec![bat("M", Some(73), false, true)]);
-        t.refresh(vec![probe("M", None, false, false, false)]);
-        t.refresh(vec![probe("M", None, false, false, false)]);
-        let out = t.refresh(vec![probe("M", Some(70), false, true, true)]);
+        t.update(vec![]);
+        t.update(vec![]);
+        let out = t.update(vec![bat("M", Some(70), false, true)]);
         assert!(out[0].online && out[0].percent == Some(70));
     }
 
@@ -734,7 +585,7 @@ mod tests {
     fn answering_without_battery_means_off_immediately_and_keeps_percent() {
         let mut t = Tracker::default();
         t.update(vec![bat("H", Some(87), true, true)]);
-        let out = t.refresh(vec![probe("H", None, false, false, true)]);
+        let out = t.update(vec![bat("H", None, false, false)]);
         assert!(!out[0].online);
         assert!(!out[0].charging); // desligado não está carregando
         assert_eq!(out[0].percent, Some(87));
@@ -748,67 +599,42 @@ mod tests {
     }
 
     #[test]
-    fn full_scan_only_adds_new_devices_and_never_turns_known_ones_off() {
-        let mut t = Tracker::default();
-        t.update(vec![bat("A", Some(50), false, true)]);
-        // Uma descoberta que não traz o "A" (ele já é lido pela releitura rápida) não o desliga.
-        let out = t.update(vec![bat("B", Some(20), false, true)]);
-        assert!(out.iter().find(|b| b.name == "A").unwrap().online);
-        assert!(out.iter().find(|b| b.name == "B").unwrap().online);
-    }
-
-    #[test]
     fn devices_are_tracked_independently() {
         let mut t = Tracker::default();
         t.update(vec![bat("A", Some(50), false, true), bat("B", Some(20), false, true)]);
-        for _ in 0..2 {
-            t.refresh(vec![probe("A", Some(49), false, true, true), probe("B", None, false, false, false)]);
-        }
-        let out = t.refresh(vec![]);
+        t.update(vec![bat("A", Some(49), false, true)]);
+        let out = t.update(vec![bat("A", Some(48), false, true)]);
         assert!(out.iter().find(|b| b.name == "A").unwrap().online);
         let b = out.iter().find(|b| b.name == "B").unwrap();
         assert!(!b.online && b.percent == Some(20));
     }
 
     #[test]
-    fn quick_refresh_shows_charging_fast() {
+    fn quick_refresh_shows_charging_fast_and_does_not_count_misses() {
         let mut t = Tracker::default();
         t.update(vec![bat("H", Some(90), false, true)]);
+
+        // Releituras rápidas sem resposta não contam como falta: continua online.
+        for _ in 0..10 {
+            t.refresh(vec![]);
+        }
+        assert!(t.refresh(vec![]).first().unwrap().online);
+
         // O cabo foi conectado: aparece como carregando na hora.
-        let out = t.refresh(vec![probe("H", Some(91), true, true, true)]);
+        let out = t.refresh(vec![bat("H", Some(91), true, true)]);
         assert!(out[0].charging && out[0].online && out[0].percent == Some(91));
+
         // Respondeu mas sem bateria: desligado, mantém a última porcentagem.
-        let out = t.refresh(vec![probe("H", None, false, false, true)]);
+        let out = t.refresh(vec![bat("H", None, false, false)]);
         assert!(!out[0].online && !out[0].charging && out[0].percent == Some(91));
     }
 
     #[test]
     fn quick_refresh_ignores_unknown_devices() {
         let mut t = Tracker::default();
-        assert!(t.refresh(vec![probe("X", Some(50), false, true, true)]).is_empty());
-    }
-    #[test]
-    fn receiver_connection_notices_are_decoded_from_real_captures() {
-        // Capturas reais do receptor com o mouse PRO X2 SUPERSTRIKE.
-        assert_eq!(link_event(&[0x10, 0x01, 0x41, 0x11, 0x62, 0x00, 0x00]), Some(LinkEvent { idx: 1, connected: false }));
-        assert_eq!(link_event(&[0x10, 0x01, 0x41, 0x11, 0xA2, 0x00, 0x00]), Some(LinkEvent { idx: 1, connected: true }));
-        // Erro HID++ 1.0 e relatório longo não são avisos de conexão.
-        assert_eq!(link_event(&[0x10, 0x02, 0x8F, 0x00, 0x1D, 0x08, 0x00]), None);
-        assert_eq!(link_event(&[0x11, 0x01, 0x00, 0x1D, 0x04, 0x02, 0x5A]), None);
-        assert_eq!(link_event(&[0x10]), None);
+        assert!(t.refresh(vec![bat("X", Some(50), false, true)]).is_empty());
     }
 
-    #[test]
-    fn receiver_disconnect_notice_turns_device_off_immediately_keeping_percent() {
-        let mut t = Tracker::default();
-        t.update(vec![bat("M", Some(73), false, true)]);
-        t.mark_offline("M", Kind::Mouse);
-        let out = t.refresh(vec![]);
-        assert!(!out[0].online && out[0].percent == Some(73));
-        // Ao ligar de novo, a primeira leitura que responde o recoloca no ar.
-        let out = t.refresh(vec![probe("M", Some(72), false, true, true)]);
-        assert!(out[0].online && out[0].percent == Some(72));
-    }
     #[test]
     fn g733_curve_matches_g_hub_readings() {
         // Leituras reais do G HUB com o G733 sem fio.
