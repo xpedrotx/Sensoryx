@@ -4,11 +4,12 @@
 
 > **Sensoryx releases are not code-signed yet.** Version 0.1.0 and any earlier build are unsigned, so
 > Windows SmartScreen may show "unknown publisher". An application to the SignPath Foundation's free
-> code signing program for open source projects is pending.
+> code signing program for open source projects was **declined on 2026-12-12** because the project does
+> not yet show enough public visibility (stars, forks, contributors, external references). The project
+> may reapply once it has gained broader recognition.
 >
-> If and when it is approved, releases built from this repository will be signed as described below and
-> this page will say so: *Free code signing provided by [SignPath.io](https://about.signpath.io/),
-> certificate by [SignPath Foundation](https://signpath.org/)*.
+> The text below describes how releases **would** be built and signed if a certificate is obtained
+> (from that program or another source). Nothing here claims that signing is currently in place.
 
 Until then, verify any download against the SHA-256 published in the release's `SHA256SUMS.txt`.
 
@@ -68,8 +69,9 @@ creates a scheduled task to start the app at logon. The uninstaller removes the 
 
 ## Política de assinatura de código (resumo em português)
 
-- **Estado:** as versões do Sensoryx **ainda não são assinadas** (a 0.1.0 não é). O pedido ao programa gratuito
-  do SignPath Foundation está pendente. Enquanto isso, confira o SHA-256 do `SHA256SUMS.txt` de cada release.
+- **Estado:** as versões do Sensoryx **não são assinadas**. O pedido ao programa gratuito do SignPath Foundation
+  foi recusado em 12/12/2026 por falta de visibilidade pública do projeto; dá para reaplicar depois. Enquanto
+  isso, confira o SHA-256 do `SHA256SUMS.txt` de cada release, ou instale pelo winget.
 - **O que seria assinado:** apenas o `sensoryx.exe` e o instalador, compilados a partir deste repositório.
   O driver PawnIO e os módulos são de terceiros e não são assinados por este projeto.
 - **Como:** só pelo fluxo `.github/workflows/release.yml`, em servidores do GitHub, a partir de uma tag `v*`.

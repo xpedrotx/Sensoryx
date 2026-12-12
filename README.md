@@ -5,11 +5,19 @@
 <h1 align="center">Sensoryx</h1>
 
 <p align="center">
-Monitor leve para a barra de tarefas do Windows 11, escrito em Rust: temperaturas de CPU e GPU,
-FPS do app em primeiro plano e bateria de periféricos Logitech.
+Temperatura, FPS e bateria dos periféricos na barra de tarefas do Windows 11.<br>
+Leve (escrito em Rust), gratuito, de código aberto e sem telemetria.
 </p>
 
-> Status: versão inicial (0.1.0). Veja "Limitações".
+<p align="center">
+  <a href="https://sensoryx.com.br">Site</a> ·
+  <a href="https://github.com/xpedrotx/Sensoryx/releases/latest">Baixar</a> ·
+  <a href="https://github.com/xpedrotx/Sensoryx/issues">Relatar um problema</a>
+</p>
+
+<p align="center">
+  <img src="assets/screenshots/barra-de-tarefas.png" alt="Sensoryx na barra de tarefas" width="620">
+</p>
 
 ## O que mostra
 
@@ -17,26 +25,58 @@ FPS do app em primeiro plano e bateria de periféricos Logitech.
 | --- | --- |
 | Temperatura da CPU (Intel e AMD Ryzen) | MSR/SMN pelo driver [PawnIO](https://github.com/namazso/PawnIO) |
 | Temperatura da GPU NVIDIA | `nvml.dll` do driver gráfico NVIDIA |
-| FPS | eventos ETW de apresentação de quadros (DXGI e D3D9) do processo em primeiro plano |
-| Bateria Logitech | HID++ 2.0 (em desenvolvimento; ainda não validada com hardware ligado) |
+| FPS | eventos ETW de apresentação de quadros (DXGI e D3D9) do processo em primeiro plano; sem jogo, mostra a taxa de atualização da tela (Hz) |
+| Bateria Logitech (mouse, teclado, headset) | HID++ 2.0 |
+
+- **Aparelho desligado** fica vermelho com a última porcentagem lida; **carregando** pulsa em verde.
+- Os ícones de CPU e GPU na barra podem ser trocados por palavras, nas configurações.
+- **Modo avançado (experimental):** encaixa o widget dentro da barra de tarefas, para o Windows não cobri-lo ao abrir apps. Desligado por padrão, e volta sozinho ao modo normal se o Windows recusar.
+
+## Painel no jogo
+
+Um atalho de teclado (padrão `Ctrl+Shift+F10`) mostra e oculta um painel com FPS, gráfico, uso e temperatura da GPU e da CPU, memória e bateria. Ele é uma janela transparente por cima do jogo: **não injeta nada no processo do jogo**. Funciona em tela cheia sem bordas, não em tela cheia exclusiva.
+
+<p align="center">
+  <img src="assets/screenshots/painel-no-jogo.png" alt="Painel no jogo (valores de demonstração)" width="260">
+</p>
+
+## Configurações
+
+<p align="center">
+  <img src="assets/screenshots/configuracoes-barra.png" alt="Tela de configurações, aba Barra de tarefas" width="640">
+</p>
+
+A tela de configurações tem abas para a barra, o painel, as atualizações e o apoio ao projeto. Ela só existe (e só ocupa memória) enquanto está aberta.
 
 ## Requisitos
 
 - Windows 11 (64 bits). O app roda como administrador (necessário para o driver e para o ETW).
 - Driver PawnIO, que o instalador baixa e instala se não existir.
+- Microsoft Edge WebView2 Runtime para a tela de configurações (já vem no Windows 11).
+
+## Instalar
+
+- Baixe o `SensoryxSetup-x.y.z.exe` da [página de versões](https://github.com/xpedrotx/Sensoryx/releases/latest).
+- Confira o hash: `(Get-FileHash .\SensoryxSetup-*.exe).Hash` deve ser igual ao do `SHA256SUMS.txt` do release.
+- Pelo terminal, quando o pacote estiver aprovado no winget: `winget install Sensoryx`.
 
 ## Limitações conhecidas
 
-- FPS: jogos Vulkan/OpenGL que não passam pelo DXGI não geram eventos.
-- Temperatura de CPU AMD: implementada a partir do código-fonte do módulo, ainda **não testada** em um Ryzen.
-- Bateria Logitech: ainda não validada; headsets e receptores desligados não respondem.
-- Só a barra de tarefas horizontal do monitor principal é tratada.
+- **FPS:** jogos que usam só Vulkan ou OpenGL não geram os eventos que o Sensoryx lê.
+- **GPU:** só NVIDIA.
+- **CPU AMD:** implementada a partir do código-fonte do módulo, ainda **não testada** em um Ryzen. Se você tem um, relate o resultado em uma issue.
+- **Bateria:** testados o headset G733 e o mouse PRO X2 SUPERSTRIKE (as porcentagens bateram com o G HUB). Outros modelos Logitech devem funcionar, mas não foram verificados. A porcentagem do G733 é estimada pela tensão.
+- **Anti-cheat:** não foi testado. Alguns anti-cheats bloqueiam drivers de terceiros, como o PawnIO (usado só para a temperatura da CPU).
+- **Barra de tarefas:** só a horizontal do monitor principal é tratada.
+- **Windows:** o modo avançado foi testado só no Windows 11 build 26200.
 
 ## Privacidade
 
-Este programa não envia nenhuma informação para outros sistemas em rede, a menos que o usuário peça
-explicitamente. O único acesso à internet é o do **instalador**, que baixa o instalador oficial do
-PawnIO (conferindo o SHA-256).
+Este programa não envia nenhuma informação para outros sistemas em rede, a menos que o usuário peça explicitamente. Os únicos acessos à internet são o do **instalador**, que baixa o instalador oficial do PawnIO (conferindo o SHA-256), e o da aba **Atualizações**, que consulta o GitHub quando você clica em "Verificar agora". Detalhes em [sensoryx.com.br/privacidade.html](https://sensoryx.com.br/privacidade.html).
+
+## Apoie o projeto
+
+O Sensoryx é gratuito e continua gratuito. Se ele é útil para você: dê uma estrela neste repositório, conte para quem usa PC e joga, ou abra uma issue com o modelo do seu periférico. A aba **Apoie o criador** do programa lista as formas de contribuir com um valor.
 
 ## Compilar
 
@@ -45,21 +85,16 @@ cargo build --release
 powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1   # requer Inno Setup 6
 ```
 
-O instalador precisa da pasta `vendor/` (não versionada) com os módulos do PawnIO; veja o cabeçalho de
-`installer/build-installer.ps1`.
+O instalador precisa da pasta `vendor/` (não versionada) com os módulos do PawnIO; veja o cabeçalho de `installer/build-installer.ps1`.
 
 ## Código-fonte e atualizações
 
 - Código-fonte e versões: <https://github.com/xpedrotx/Sensoryx>
-- A aba **Atualizações** da tela de configurações consulta a última versão publicada nesse repositório
-  e só baixa o instalador se o hash SHA-256 (arquivo `SHA256SUMS.txt` do release) conferir.
+- A aba **Atualizações** consulta a última versão publicada e só baixa o instalador se o hash SHA-256 (arquivo `SHA256SUMS.txt` do release) conferir.
 
-## Code signing policy
+## Assinatura de código
 
-As versões **ainda não têm assinatura digital**, então o SmartScreen do Windows pode mostrar "editor
-desconhecido"; confira o SHA-256 do `SHA256SUMS.txt` de cada release. Um pedido de assinatura gratuita ao
-SignPath Foundation está pendente. Veja a [política de assinatura de código](CODE_SIGNING_POLICY.md)
-(equipe, como os releases são construídos e privacidade).
+As versões **não têm assinatura digital**, então o SmartScreen do Windows pode mostrar "editor desconhecido"; confira o SHA-256 de cada release. O pedido de assinatura gratuita ao SignPath Foundation foi **recusado por enquanto** (projeto novo, ainda sem a visibilidade que o programa exige), e pode ser refeito quando o projeto tiver mais uso. Veja a [política de assinatura](CODE_SIGNING_POLICY.md) para como os releases são construídos.
 
 ## Licença
 

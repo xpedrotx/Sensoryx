@@ -10,6 +10,7 @@ mod panel;
 mod pawnio;
 mod settings;
 mod settings_ui;
+mod support;
 mod sys;
 mod ui;
 mod update;

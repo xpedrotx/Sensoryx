@@ -30,6 +30,8 @@ aside{width:228px;background:var(--side);border-right:1px solid var(--line);padd
 .brand{display:flex;align-items:center;gap:11px;padding:2px 10px 20px}
 .logo{width:36px;height:36px;flex:none;filter:drop-shadow(0 6px 14px rgba(var(--glow),.22))}
 .logo svg{width:100%;height:100%;display:block}
+.key{display:inline-block;margin-top:6px;padding:4px 10px;border-radius:8px;background:var(--card2);box-shadow:inset 0 0 0 1px var(--line);
+  font:600 13px ui-monospace,"Cascadia Mono",Consolas,monospace;user-select:all;word-break:break-all}
 .tag{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:600;vertical-align:1px;
   color:var(--accent-ink);background:rgba(var(--glow),.12);box-shadow:inset 0 0 0 1px rgba(var(--glow),.28)}
 .about-hero{display:flex;align-items:center;gap:18px;padding:18px 0}
@@ -183,6 +185,7 @@ a{color:var(--accent-ink);text-decoration:none;cursor:pointer}a:hover{text-decor
     <button data-tab="bar"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M3 20h18M14 12h4"/></svg>Barra de tarefas</button>
     <button data-tab="panel"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M7 9h4M7 13h7"/></svg>Painel no jogo</button>
     <button data-tab="update"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10m0 0-4-4m4 4 4-4M5 19h14"/></svg>Atualizações</button>
+    <button data-tab="support"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/></svg>Apoie o criador</button>
     <button data-tab="about"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/></svg>Sobre</button>
   </nav>
   <div class="spacer"></div>
@@ -256,6 +259,27 @@ a{color:var(--accent-ink);text-decoration:none;cursor:pointer}a:hover{text-decor
     <div class="row"><div><div class="t">Verificar ao abrir esta tela</div><div class="d">É a única vez que o Sensoryx acessa a internet: uma consulta ao GitHub para ver se há versão nova. Desligado por padrão.</div></div>
       <label class="sw"><input type="checkbox" data-k="check_updates"><span></span></label></div>
   </div>
+</section>
+
+<section id="support">
+  <h1>Apoie o criador</h1><p class="sub">O Sensoryx é gratuito, de código aberto e sem anúncios. Se ele é útil para você, estas são formas de ajudar.</p>
+  <div class="card" id="sup-money" style="display:none">
+    <h2>Contribuir com um valor</h2>
+    <div class="row" id="sup-pix" style="display:none"><div><div class="t">Pix</div><div class="d" id="sup-pixname"></div><code class="key" id="sup-pixkey"></code></div>
+      <button class="btn" id="sup-copy">Copiar chave</button></div>
+    <div class="row" id="sup-donate" style="display:none"><div><div class="t" id="sup-dtitle">Ko-fi</div><div class="d">Pagamento único ou recorrente, no cartão ou pelos meios que a página oferece.</div></div>
+      <button class="btn pri" id="sup-dbtn">Abrir página</button></div>
+  </div>
+  <div class="card">
+    <h2>Sem gastar nada</h2>
+    <div class="row"><div><div class="t">Dar uma estrela no GitHub</div><div class="d">É o sinal mais simples de que o projeto é útil, e ajuda outras pessoas a encontrá-lo.</div></div>
+      <button class="btn" data-open="repo">Abrir o GitHub</button></div>
+    <div class="row"><div><div class="t">Contar para quem usa PC e joga</div><div class="d">Indicar o Sensoryx para um amigo ou numa comunidade ajuda mais do que parece.</div></div>
+      <button class="btn" data-open="site">Abrir o site</button></div>
+    <div class="row"><div><div class="t">Relatar um problema ou sugerir algo</div><div class="d">Diga qual é o seu mouse, teclado ou headset. Isso ajuda a ampliar os aparelhos compatíveis.</div></div>
+      <button class="btn" data-open="issues">Abrir uma issue</button></div>
+  </div>
+  <div class="card"><div class="d" style="color:var(--muted);line-height:1.55">Nada aqui é obrigatório e nenhuma função do programa depende de apoio. O Sensoryx não coleta dados: esta tela só mostra os links e abre o navegador quando você clica.</div></div>
 </section>
 
 <section id="about">
@@ -401,8 +425,25 @@ $('#uinstall').onclick=()=>{if(!NEW)return;$('#uinstall').disabled=true;$('#uche
   ustate('spin','Baixando…','Não feche esta janela.');post('update:install|'+NEW.url+'|'+NEW.sha256+'|'+NEW.size)};
 
 /* chamadas vindas do Rust */
+/* Apoie o criador: só mostra o que o projeto configurou; os links abrem pelo Rust (lista permitida). */
+function support(){
+  const p=ENV.support||{};
+  $('#sup-pix').style.display=p.pix?'':'none';
+  $('#sup-donate').style.display=p.donateUrl?'':'none';
+  $('#sup-money').style.display=(p.pix||p.donateUrl)?'':'none';
+  if(p.pix){$('#sup-pixkey').textContent=p.pix;$('#sup-pixname').textContent=p.pixName?'Recebedor: '+p.pixName:''}
+  if(p.donateUrl){$('#sup-dtitle').textContent=p.donateLabel||'Doação'}
+}
+const OPEN={repo:()=>ENV.support.repo,site:()=>ENV.support.site,issues:()=>ENV.support.repo+'/issues/new'};
+$$('[data-open]').forEach(b=>b.onclick=()=>{const u=OPEN[b.dataset.open]&&ENV.support&&OPEN[b.dataset.open]();if(u)post('open:'+u)});
+$('#sup-dbtn').onclick=()=>{if(ENV.support&&ENV.support.donateUrl)post('open:'+ENV.support.donateUrl)};
+$('#sup-copy').onclick=()=>{const k=ENV.support&&ENV.support.pix;if(!k)return;
+  const done=()=>{const b=$('#sup-copy');b.textContent='Copiado!';setTimeout(()=>b.textContent='Copiar chave',1800)};
+  const fb=()=>{const t=document.createElement('textarea');t.value=k;document.body.appendChild(t);t.select();try{document.execCommand('copy')}catch(e){}t.remove();done()};
+  (navigator.clipboard&&navigator.clipboard.writeText)?navigator.clipboard.writeText(k).then(done,fb):fb()};
+
 window.sensoryx={
-  init(s,env){S=s;ENV=Object.assign(ENV,env);$$('.cv').forEach(e=>e.textContent=ENV.version);$('#verSide').textContent='v'+ENV.version;sync()},
+  init(s,env){S=s;ENV=Object.assign(ENV,env);$$('.cv').forEach(e=>e.textContent=ENV.version);$('#verSide').textContent='v'+ENV.version;sync();support()},
   autostart(on){ENV.autostart=on;$('#autostart').checked=on},
   progress(p){$('#uprog b').style.width=p+'%';$('#usub').textContent='Baixando… '+p+'%'},
   verifying(){ustate('spin','Verificando…','Conferindo o SHA-256 do arquivo baixado.')},

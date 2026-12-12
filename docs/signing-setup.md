@@ -1,5 +1,9 @@
 # Configurar a assinatura de código (SignPath)
 
+> **Estado (12/12/2026):** o primeiro pedido ao SignPath Foundation foi **recusado** por falta de visibilidade
+> pública (estrelas, forks, contribuidores, referências externas). Este guia continua valendo para uma nova
+> tentativa, ou para outro serviço de assinatura, quando o projeto tiver mais reconhecimento.
+
 Este guia é para o dono do projeto e vale **depois** que o SignPath Foundation aprovar o pedido.
 Antes disso, o fluxo [`release.yml`](../.github/workflows/release.yml) já funciona, mas gera tudo **sem assinatura**.
 

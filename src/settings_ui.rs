@@ -134,13 +134,17 @@ pub fn run() {
             if msg == "ready" {
                 let s = settings::load();
                 let js = format!(
-                    "sensoryx.init({},{{version:{},repo:{},autostart:{}}})",
+                    "sensoryx.init({},{{version:{},repo:{},autostart:{},support:{}}})",
                     s.to_json(),
                     js_str(update::VERSION),
                     js_str(update::UPDATE_REPO),
-                    autostart::is_enabled()
+                    autostart::is_enabled(),
+                    crate::support::to_json()
                 );
                 let _ = proxy.send_event(UserEvent::Eval(js));
+            } else if let Some(url) = msg.strip_prefix("open:") {
+                // Só endereços do projeto e da página de doação configurada.
+                let _ = crate::support::open_url(url);
             } else if let Some(kv) = msg.strip_prefix("set:") {
                 if let Some((k, v)) = kv.split_once('=') {
                     let mut s = settings::load();
