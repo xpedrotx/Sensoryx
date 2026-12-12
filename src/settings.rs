@@ -51,6 +51,9 @@ pub struct Settings {
     pub bar_devices: bool,
     /// Mostrar ícones de CPU e GPU no lugar das palavras "CPU" e "GPU".
     pub bar_icons: bool,
+    /// Modo avançado (experimental): o widget vira janela filha da barra de tarefas, em vez de
+    /// uma janela por cima dela. Evita que a barra o cubra ao abrir apps. Desligado por padrão.
+    pub bar_embed: bool,
     /// Mostrar temperaturas em °F.
     pub fahrenheit: bool,
     /// Verificar atualizações ao abrir a tela de configurações (única chamada de rede do app).
@@ -77,6 +80,7 @@ impl Default for Settings {
             bar_fps: true,
             bar_devices: true,
             bar_icons: false,
+            bar_embed: false,
             fahrenheit: false,
             check_updates: false,
         }
@@ -98,7 +102,7 @@ impl Settings {
         format!(
             "{{\"hotkey\":\"{}\",\"overlay_corner\":\"{}\",\"overlay_scale\":{},\"overlay_opacity\":{},\
 \"panel_graph\":{},\"panel_gpu\":{},\"panel_cpu\":{},\"panel_devices\":{},\
-\"bar_cpu\":{},\"bar_gpu\":{},\"bar_fps\":{},\"bar_devices\":{},\"bar_icons\":{},\"fahrenheit\":{},\"check_updates\":{}}}",
+\"bar_cpu\":{},\"bar_gpu\":{},\"bar_fps\":{},\"bar_devices\":{},\"bar_icons\":{},\"bar_embed\":{},\"fahrenheit\":{},\"check_updates\":{}}}",
             self.hotkey,
             self.overlay_corner.as_str(),
             self.overlay_scale,
@@ -112,6 +116,7 @@ impl Settings {
             self.bar_fps,
             self.bar_devices,
             self.bar_icons,
+            self.bar_embed,
             self.fahrenheit,
             self.check_updates
         )
@@ -173,6 +178,8 @@ bar_fps = {}
 bar_devices = {}
 ; Icones de CPU e GPU no lugar das palavras
 bar_icons = {}
+; Modo avancado (experimental): widget como janela filha da barra de tarefas
+bar_embed = {}
 ; Temperaturas em Fahrenheit
 fahrenheit = {}
 ; Verificar atualizacoes ao abrir a tela de configuracoes (unica chamada de rede do app)
@@ -191,6 +198,7 @@ check_updates = {}
         b(s.bar_fps),
         b(s.bar_devices),
         b(s.bar_icons),
+        b(s.bar_embed),
         b(s.fahrenheit),
         b(s.check_updates),
     );
@@ -244,6 +252,7 @@ pub fn set(s: &mut Settings, key: &str, v: &str) -> bool {
         "bar_fps" => set_flag(&mut s.bar_fps),
         "bar_devices" => set_flag(&mut s.bar_devices),
         "bar_icons" => set_flag(&mut s.bar_icons),
+        "bar_embed" => set_flag(&mut s.bar_embed),
         "fahrenheit" => set_flag(&mut s.fahrenheit),
         "check_updates" => set_flag(&mut s.check_updates),
         _ => false,
@@ -366,6 +375,14 @@ mod tests {
         assert!(set(&mut s, "bar_icons", "true") && s.bar_icons);
         assert!(!set(&mut s, "bar_icons", "talvez") && s.bar_icons); // valor inválido não muda
         assert!(s.to_json().contains("\"bar_icons\":true"));
+    }
+
+    #[test]
+    fn bar_embed_option() {
+        let mut s = Settings::default();
+        assert!(!s.bar_embed); // experimental: desligado por padrão
+        assert!(set(&mut s, "bar_embed", "true") && s.bar_embed);
+        assert!(s.to_json().contains("\"bar_embed\":true"));
     }
 
     #[test]

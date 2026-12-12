@@ -7,17 +7,21 @@ fn main() {
         return;
     }
 
-    // O driver PawnIO e o ETW (FPS) exigem administrador: embute o manifesto só no release,
+    // Manifesto com a compatibilidade do Windows (vale em debug e release).
+    let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let manifest = root.join("assets").join("sensoryx.manifest");
+    println!("cargo:rerun-if-changed={}", manifest.display());
+    println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
+    println!("cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}", manifest.display());
+    // O driver PawnIO e o ETW (FPS) exigem administrador: só no release,
     // para `cargo run` em debug continuar funcionando sem elevação.
     if release {
-        println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
         println!("cargo:rustc-link-arg-bins=/MANIFESTUAC:level='requireAdministrator'");
     }
 
     // Ícone do app (recurso 1, usado pelo Explorer, pela barra de tarefas e pela janela de configurações)
     // e informações de versão (Propriedades do arquivo, Gerenciador de Tarefas).
     // O .rc é gerado aqui para levar a versão do Cargo.toml e o caminho absoluto do ícone.
-    let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let icon = root.join("assets").join("sensoryx.ico");
     println!("cargo:rerun-if-changed={}", icon.display());
     println!("cargo:rerun-if-changed=build.rs");

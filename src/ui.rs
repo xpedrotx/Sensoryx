@@ -12,7 +12,7 @@ use windows::{
         Foundation::*,
         Graphics::Gdi::*,
         System::{LibraryLoader::GetModuleHandleW, Registry::*},
-        UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+        UI::{Accessibility::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
 };
 
@@ -41,6 +41,9 @@ const WM_TRAY: u32 = WM_APP + 1;
 const TIMER_ID: usize = 1;
 /// Animação de "carregando": só redesenha enquanto algum aparelho estiver carregando.
 const ANIM_TIMER: usize = 2;
+/// Vigia a ordem das janelas: a barra de tarefas também é topmost e sobe ao abrir um app ou a
+/// bandeja oculta, cobrindo o widget. Este timer o traz de volta em até ~40 ms.
+const ZORDER_TIMER: usize = 3;
 const CMD_EXIT: usize = 1;
 const CMD_SETTINGS: usize = 2;
 const HOTKEY_ID: i32 = 1;
@@ -62,7 +65,22 @@ struct App {
     t0: std::time::Instant,
 }
 
-thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    /// Janela do widget da barra, para o callback de eventos de ordem das janelas.
+    static BAR_HWND: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+    /// Modo avançado: janela do widget como filha da barra de tarefas (0 = não há).
+    static EMB: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+    /// O Windows recusou o modo avançado: não insiste, usa o modo normal.
+    static EMB_FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+unsafe extern "system" fn zorder_event(_hook: HWINEVENTHOOK, _event: u32, _hwnd: HWND, _id_object: i32, _id_child: i32, _thread: u32, _time: u32) {
+    let h = BAR_HWND.with(|b| b.get());
+    if h != 0 {
+        keep_above_taskbar(HWND(h as *mut c_void));
+    }
+}
 
 pub fn run(settings: Settings, sample: impl FnMut() -> Readings + 'static) {
     unsafe {
@@ -146,6 +164,12 @@ pub fn run(settings: Settings, sample: impl FnMut() -> Readings + 'static) {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         SetTimer(Some(hwnd), TIMER_ID, 1000, None);
         SetTimer(Some(hwnd), ANIM_TIMER, 250, None);
+        SetTimer(Some(hwnd), ZORDER_TIMER, 40, None); // reserva, caso um evento não chegue
+        BAR_HWND.with(|b| b.set(hwnd.0 as isize));
+        // O Windows avisa na hora em que a ordem das janelas muda (app em primeiro plano, janela
+        // mostrada/escondida/reordenada): o widget volta ao topo sem esperar o timer.
+        let _ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(zorder_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        let _ = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_REORDER, None, Some(zorder_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -160,6 +184,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_TIMER => {
             if wp.0 == ANIM_TIMER {
                 anim_tick(hwnd);
+            } else if wp.0 == ZORDER_TIMER {
+                keep_above_taskbar(hwnd);
             } else {
                 tick(hwnd);
             }
@@ -178,10 +204,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_RBUTTONUP => {
-            show_menu(hwnd);
+            // No modo avançado o clique chega na janela filha; o menu é sempre da janela principal.
+            let main = BAR_HWND.with(|b| b.get());
+            show_menu(if main != 0 { HWND(main as *mut c_void) } else { hwnd });
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        // A janela filha some se o Explorer for fechado: isso não pode encerrar o app.
+        WM_DESTROY if hwnd.0 as isize != BAR_HWND.with(|b| b.get()) => DefWindowProcW(hwnd, msg, wp, lp),
         WM_DESTROY => {
             let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ID);
             let nid = tray_data(hwnd, None, "");
@@ -340,11 +370,88 @@ fn bar_lines(r: &Readings, cfg: &Settings) -> Vec<Vec<BarItem>> {
 /// Desenha a janela da barra de tarefas.
 unsafe fn draw_bar(hwnd: HWND, r: &Readings, cfg: &Settings, anim: f32) {
     let lines = bar_lines(r, cfg);
-    if lines.is_empty() {
-        let _ = ShowWindow(hwnd, SW_HIDE);
+    // Modo avançado (se ligado e aceito pelo Windows): desenha na janela filha da barra.
+    let emb = if cfg.bar_embed {
+        embedded_window()
     } else {
-        present_overlay(hwnd, &lines, !taskbar_is_light(), anim);
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        release_embedded();
+        None
+    };
+    let (target, embedded) = match emb {
+        Some(e) => {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            (e, true)
+        }
+        None => (hwnd, false),
+    };
+    if lines.is_empty() {
+        let _ = ShowWindow(target, SW_HIDE);
+    } else {
+        present_overlay(target, &lines, !taskbar_is_light(), anim, embedded);
+        let _ = ShowWindow(target, SW_SHOWNOACTIVATE);
+    }
+}
+
+/// Janela do widget como filha da barra de tarefas; a cria se preciso. `None` = o Windows recusou
+/// (ou não há barra): o chamador usa o modo normal.
+unsafe fn embedded_window() -> Option<HWND> {
+    if EMB_FAILED.with(|f| f.get()) {
+        return None;
+    }
+    let tray = FindWindowW(w!("Shell_TrayWnd"), None).ok()?;
+    let cur = EMB.with(|e| e.get());
+    if cur != 0 {
+        let h = HWND(cur as *mut c_void);
+        if IsWindow(Some(h)).as_bool() && GetParent(h).ok() == Some(tray) {
+            return Some(h);
+        }
+        // O Explorer reiniciou (barra nova) ou a janela se perdeu: refaz.
+        EMB.with(|e| e.set(0));
+        if IsWindow(Some(h)).as_bool() {
+            let _ = DestroyWindow(h);
+        }
+    }
+    let hinst = HINSTANCE(GetModuleHandleW(None).ok()?.0);
+    let created = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_NOACTIVATE,
+        w!("SensoryxOverlay"),
+        w!("Sensoryx Barra"),
+        WS_CHILD | WS_CLIPSIBLINGS,
+        0,
+        0,
+        1,
+        1,
+        Some(tray),
+        None,
+        Some(hinst),
+        None,
+    );
+    match created {
+        Ok(h) if GetParent(h).ok() == Some(tray) => {
+            EMB.with(|e| e.set(h.0 as isize));
+            Some(h)
+        }
+        Ok(h) => {
+            let _ = DestroyWindow(h);
+            EMB_FAILED.with(|f| f.set(true));
+            None
+        }
+        Err(_) => {
+            EMB_FAILED.with(|f| f.set(true));
+            None
+        }
+    }
+}
+
+/// Desliga o modo avançado: destrói a janela filha e libera nova tentativa na próxima vez.
+unsafe fn release_embedded() {
+    EMB_FAILED.with(|f| f.set(false));
+    let cur = EMB.with(|e| e.replace(0));
+    if cur != 0 {
+        let h = HWND(cur as *mut c_void);
+        if IsWindow(Some(h)).as_bool() {
+            let _ = DestroyWindow(h);
+        }
     }
 }
 
@@ -400,7 +507,7 @@ fn taskbar_is_light() -> bool {
     r.is_ok() && v == 1
 }
 
-unsafe fn present_overlay(hwnd: HWND, lines: &[BarItemLine], light_text: bool, anim: f32) {
+unsafe fn present_overlay(hwnd: HWND, lines: &[BarItemLine], light_text: bool, anim: f32, embedded: bool) {
     // Geometria da barra: ancoramos à esquerda da área de notificação.
     let tray = FindWindowW(w!("Shell_TrayWnd"), None).unwrap_or_default();
     let mut tr = RECT::default();
@@ -424,7 +531,46 @@ unsafe fn present_overlay(hwnd: HWND, lines: &[BarItemLine], light_text: bool, a
     let Some(canvas) = crate::panel::render_bar(lines, font_px, light_text, anim) else { return };
     let x = right - canvas.w;
     let y = tr.top + (tray_h - canvas.h) / 2;
-    blit_layered(hwnd, &canvas, x, y);
+    if embedded && have_tray {
+        // Janela filha: a posição é relativa à área cliente da barra.
+        let mut pt = POINT { x, y };
+        let _ = ScreenToClient(tray, &mut pt);
+        blit_layered(hwnd, &canvas, pt.x, pt.y);
+    } else {
+        blit_layered(hwnd, &canvas, x, y);
+    }
+}
+
+/// Se a barra de tarefas ficou acima do widget na ordem das janelas, devolve o widget ao topo.
+/// Só mexe na ordem quando preciso (sem disputar a posição com a barra a cada quadro).
+unsafe fn keep_above_taskbar(hwnd: HWND) {
+    // Modo avançado: a janela é filha da barra; só garante que fique acima das irmãs (a camada
+    // XAML da barra do Windows 11 também é uma janela filha).
+    let emb = EMB.with(|e| e.get());
+    if emb != 0 {
+        let e = HWND(emb as *mut c_void);
+        if IsWindow(Some(e)).as_bool() {
+            if !GetWindow(e, GW_HWNDPREV).unwrap_or_default().0.is_null() {
+                let _ = SetWindowPos(e, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+            return;
+        }
+    }
+    if !IsWindowVisible(hwnd).as_bool() {
+        return;
+    }
+    let Ok(tray) = FindWindowW(w!("Shell_TrayWnd"), None) else { return };
+    let mut h = GetWindow(hwnd, GW_HWNDPREV).unwrap_or_default();
+    for _ in 0..512 {
+        if h.0.is_null() {
+            return; // já está no topo: nada a fazer
+        }
+        if h == tray {
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            return;
+        }
+        h = GetWindow(h, GW_HWNDPREV).unwrap_or_default();
+    }
 }
 
 /// Mostra o bitmap (alfa por pixel) na janela em camadas, na posição dada.
@@ -446,8 +592,6 @@ unsafe fn blit_layered(hwnd: HWND, canvas: &Canvas, x: i32, y: i32) {
         ULW_ALPHA,
     );
     ReleaseDC(None, screen);
-    // A barra de tarefas também é topmost: reafirma a ordem sem roubar o foco.
-    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
 // ---------------------------------------------------------------- painel de benchmark
@@ -500,6 +644,7 @@ fn refresh_panel() {
             Corner::BottomLeft | Corner::BottomRight => rc.bottom - canvas.h - margin,
         };
         blit_layered(panel, &canvas, x, y);
+        let _ = SetWindowPos(panel, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         let _ = ShowWindow(panel, SW_SHOWNOACTIVATE);
     }
 }
