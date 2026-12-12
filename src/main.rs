@@ -33,6 +33,12 @@ fn main() {
     }
 
     #[cfg(debug_assertions)]
+    if std::env::args().any(|a| a == "--adc") {
+        hidpp::debug_watch_adc(75);
+        return;
+    }
+
+    #[cfg(debug_assertions)]
     if std::env::args().any(|a| a == "--cpu") {
         let dir = std::env::current_exe().unwrap().parent().unwrap().join("modules");
         cpu::diagnose(&dir);

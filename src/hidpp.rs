@@ -244,17 +244,15 @@ impl Dev {
             return Some((voltage_to_percent(mv), r[2] & 0x80 != 0));
         }
         if let Some(f) = self.feature(idx, 0x1F20, 500) {
-            // ADC Measurement (ex.: G733): tensão em mV (aproximada) + flags de carga.
-            for func in 0..4u8 {
-                let r = self.call(idx, f, func, &[], 500);
-                #[cfg(debug_assertions)]
-                eprintln!("[hid]   ADC fn{func}: {:02X?}", r.as_ref().map(|r| &r[..8]));
-                if let (1, Some(r)) = (func, r) {
-                    let mv = u16::from_be_bytes([r[0], r[1]]);
-                    return Some((voltage_to_percent(mv), r[2] & 0x01 != 0));
-                }
-            }
-            return None;
+            // ADC Measurement (ex.: G733): a função 0 devolve a tensão em mV (2 bytes) + flags.
+            // Medido no G733: sem fio = [0F C9 01 ...] (4041 mV); com o cabo = [.. .. 03 ...] com a tensão
+            // subindo ~10 mV a cada 10 s. Logo o bit 0x02 é "carregando"; o 0x01 tem outro significado.
+            // A função 1 devolve outra coisa e não serve.
+            let r = self.call(idx, f, 0, &[], 500)?;
+            let mv = u16::from_be_bytes([r[0], r[1]]);
+            #[cfg(debug_assertions)]
+            eprintln!("[hid]   ADC: {mv} mV, flags={:02X}", r[2]);
+            return Some((voltage_to_percent(mv), r[2] & 0x02 != 0));
         }
         None
     }
@@ -277,6 +275,39 @@ fn voltage_to_percent(mv: u16) -> u8 {
         }
     }
     0
+}
+
+/// Diagnóstico (`--adc`): lê a tensão/flags do headset (recurso 0x1F20) uma vez por segundo,
+/// para ver o que muda ao conectar ou desconectar o cabo de carga.
+#[cfg(debug_assertions)]
+pub fn debug_watch_adc(seconds: u32) {
+    for path in hid_paths() {
+        let Some((info, in_len, out_len)) = inspect(&path) else { continue };
+        if info.is_receiver || out_len != 20 {
+            continue;
+        }
+        let Some(dev) = open(&path, in_len, out_len) else { continue };
+        let Some(f) = dev.feature(0xFF, 0x1F20, 500) else { continue };
+        println!("lendo o ADC do headset por {seconds} s (conecte/desconecte o cabo agora)...");
+        let t0 = std::time::Instant::now();
+        let mut last = (0u16, 0u8);
+        for i in 0..seconds {
+            match dev.call(0xFF, f, 0, &[], 800) {
+                Some(r) => {
+                    let (mv, fl) = (u16::from_be_bytes([r[0], r[1]]), r[2]);
+                    let mark = if (mv, fl) != last { "  <-- mudou" } else { "" };
+                    println!("t={:>3}s  {mv} mV  flags={fl:02X}  raw={:02X?}{mark}", t0.elapsed().as_secs(), &r[..6]);
+                    last = (mv, fl);
+                }
+                None => println!("t={:>3}s  sem resposta", t0.elapsed().as_secs()),
+            }
+            if i + 1 < seconds {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        }
+        return;
+    }
+    println!("headset não encontrado");
 }
 
 /// Diagnóstico: lê registradores HID++ 1.0 do receptor pela coleção de relatórios curtos.
