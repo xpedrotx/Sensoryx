@@ -70,7 +70,7 @@ License: MIT
 LicenseUrl: https://github.com/$Repo/blob/main/LICENSE
 Copyright: Copyright (c) 2026 PEDROTX SERVICES
 ShortDescription: Temperatura de CPU e GPU, FPS e bateria dos periféricos na barra de tarefas do Windows 11.
-Description: Monitor leve, escrito em Rust, que mostra ao lado da bandeja do sistema a temperatura da CPU (Intel e AMD) e da GPU (NVIDIA), o FPS do app em primeiro plano e a bateria de mouse, teclado e headset Logitech. Inclui um painel de benchmark que aparece sobre os jogos com um atalho de teclado. Sem telemetria.
+Description: Monitor leve, escrito em Rust, que mostra ao lado da bandeja do sistema a temperatura da CPU (Intel e AMD) e da GPU (NVIDIA e AMD), o FPS do app em primeiro plano e a bateria de mouse, teclado e headset Logitech. Inclui um painel de benchmark que aparece sobre os jogos com um atalho de teclado. Sem telemetria.
 Moniker: sensoryx
 Tags:
 - fps

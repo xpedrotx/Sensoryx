@@ -2,7 +2,7 @@
 
 ## Status
 
-> **Sensoryx releases are not code-signed yet.** Version 0.1.0 and any earlier build are unsigned, so
+> **Sensoryx releases are not code-signed yet.** Every version published so far is unsigned, so
 > Windows SmartScreen may show "unknown publisher". An application to the SignPath Foundation's free
 > code signing program for open source projects was **declined on 2026-12-12** because the project does
 > not yet show enough public visibility (stars, forks, contributors, external references). The project

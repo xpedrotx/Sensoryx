@@ -1,6 +1,6 @@
 [package]
 name = "sensoryx"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 license = "MIT"
 description = "Monitor leve de bateria de periféricos, FPS e temperaturas para a barra de tarefas do Windows"
@@ -24,6 +24,8 @@ features = [
   "Win32_UI_WindowsAndMessaging",
   "Win32_Devices_HumanInterfaceDevice",
   "Win32_Devices_DeviceAndDriverInstallation",
+  "Win32_Devices_Properties",
+  "Win32_System_Performance",
   "Win32_Storage_FileSystem",
   "Win32_System_IO",
   "Win32_Security",
@@ -32,6 +34,12 @@ features = [
   "Win32_System_SystemInformation",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Accessibility",
+  "Win32_Devices_DeviceQuery",
+  "Win32_Security_Authorization",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_System_TaskScheduler",
+  "Win32_System_Variant",
 ]
 
 [profile.release]

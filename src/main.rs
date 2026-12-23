@@ -3,11 +3,15 @@
 
 mod autostart;
 mod cpu;
+mod diag;
 mod fps;
+mod genbat;
+mod ghub;
 mod gpu;
 mod hidpp;
 mod panel;
 mod pawnio;
+mod sensors;
 mod settings;
 mod settings_ui;
 mod support;
@@ -39,13 +43,49 @@ fn main() {
         return;
     }
 
+    // Usado pelo instalador: cria a tarefa que abre o Sensoryx com o Windows.
+    if std::env::args().any(|a| a == "--autostart") {
+        autostart::set(true);
+        return;
+    }
+
+    if std::env::args().any(|a| a == "--diag") {
+        diag::run();
+        return;
+    }
+
+    if std::env::args().any(|a| a == "--mouse") {
+        // `--mouse` usa o receptor do Delux M900 Pro; `--mouse 1D57:FA73` escolhe outro aparelho.
+        let (vid, pid) = std::env::args()
+            .skip_while(|a| a != "--mouse")
+            .nth(1)
+            .and_then(|v| {
+                let (a, b) = v.split_once(':')?;
+                Some((u16::from_str_radix(a, 16).ok()?, u16::from_str_radix(b, 16).ok()?))
+            })
+            .unwrap_or((0x1D57, 0xFA73));
+        diag::mouse_run(vid, pid, 45);
+        return;
+    }
+
     if std::env::args().any(|a| a == "--probe") {
+        let ghub = ghub::read_once();
+        println!("G HUB: {ghub:?}");
         let t = std::time::Instant::now();
-        let found = hidpp::scan();
-        println!("{} dispositivo(s) em {:?}", found.len(), t.elapsed());
-        for b in found {
-            println!("  {:?} {} -> {:?}% carregando={}", b.kind, b.name, b.percent, b.charging);
+        let scan = hidpp::scan_full(&[], ghub.as_deref().unwrap_or_default());
+        println!("descoberta: {} dispositivo(s) em {:?}", scan.batteries.len(), t.elapsed());
+        for b in &scan.batteries {
+            println!("  {b:?}");
         }
+        let t = std::time::Instant::now();
+        let quick = hidpp::scan_quick(&scan.targets, &[]);
+        println!("releitura sem o G HUB (só pela tensão), em {:?}:", t.elapsed());
+        for p in &quick {
+            println!("  {:?} respondeu={}", p.battery, p.answered);
+        }
+        let t = std::time::Instant::now();
+        let found = genbat::read_all();
+        println!("leitura genérica: {} dispositivo(s) em {:?}", found.len(), t.elapsed());
         return;
     }
 
@@ -78,30 +118,28 @@ fn main() {
         return;
     }
 
+    // `--demo` (só em debug): dados simulados para avaliar o visual sem precisar de um jogo. Pode rodar ao lado do app
+    // instalado: não disputa a trava de cópia única nem a sessão de FPS dele.
+    let demo = cfg!(debug_assertions) && std::env::args().any(|a| a == "--demo");
+
     // Já está rodando (por exemplo, ao abrir pelo atalho): em vez de criar outra cópia, mostra as configurações
     // da cópia em execução (se a janela já estiver aberta, ela vem para a frente) e encerra esta.
-    if another_instance_running() {
+    if !demo && another_instance_running() {
         ui::open_settings();
         return;
     }
 
-    let fps_ok = fps::start();
+    let fps_ok = !demo && fps::start();
+    if !demo {
+        std::thread::spawn(autostart::repair);
+    }
 
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
         .unwrap_or_default();
 
-    let gpu = gpu::NvmlGpu::open();
-    let cpu = match cpu::Cpu::open(&exe_dir.join("modules")) {
-        Ok(c) => Some(c),
-        Err(e) => {
-            #[cfg(debug_assertions)]
-            eprintln!("CPU: {e}");
-            let _ = e;
-            None
-        }
-    };
+    let sensors = sensors::watch(exe_dir.join("modules"));
 
     // Bateria dos periféricos: varredura em segundo plano (pode demorar se um dispositivo dormir).
     let batteries = Arc::new(Mutex::new(Vec::<hidpp::Battery>::new()));
@@ -120,6 +158,14 @@ fn main() {
             // Avisos do receptor (aparelho ligou/desligou): reagem na hora, sem esperar a releitura.
             let (tx, rx) = std::sync::mpsc::channel();
             hidpp::watch_receivers(tx);
+            // Porcentagem do G HUB para os aparelhos que só informam a tensão (ex.: G733).
+            let use_ghub = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let ghub = ghub::watch(Arc::clone(&use_ghub));
+            // Aparelhos de qualquer marca que informam a bateria pelo Windows (Bluetooth) ou pelo padrão HID:
+            // leitura mais espaçada (a bateria muda devagar) e sem protocolo próprio.
+            let mut generic = genbat::GenericTracker::default();
+            let mut generic_list: Vec<hidpp::Battery> = Vec::new();
+            let mut last_generic: Option<std::time::Instant> = None;
             let mut fast_until: Option<std::time::Instant> = None; // releitura mais frequente logo após ligar
             let mut publish_now = false; // publica o estado atual sem reler (depois de um aviso de desligar)
             // Só em debug: SENSORYX_LOG=<arquivo> registra, com hora, cada mudança do que o app publica.
@@ -128,16 +174,24 @@ fn main() {
             #[cfg(debug_assertions)]
             let mut prev: Vec<(String, bool, bool, Option<u8>)> = Vec::new();
             loop {
-                let list = if std::mem::take(&mut publish_now) {
+                let mut list = if std::mem::take(&mut publish_now) {
                     tracker.refresh(Vec::new())
                 } else if last_full.is_none_or(|t| t.elapsed() >= FULL_EVERY) {
-                    let scan = hidpp::scan_full(&targets);
+                    let scan = hidpp::scan_full(&targets, &ghub.lock().unwrap().clone());
                     targets = scan.targets;
                     last_full = Some(std::time::Instant::now());
+                    use_ghub.store(hidpp::any_voltage_only(&targets), std::sync::atomic::Ordering::Relaxed);
+                    tracker.mark_missing(&targets);
                     tracker.update(scan.batteries)
                 } else {
-                    tracker.refresh(hidpp::scan_quick(&targets))
+                    tracker.refresh(hidpp::scan_quick(&targets, &ghub.lock().unwrap().clone()))
                 };
+                if last_generic.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(30)) {
+                    generic_list = generic.update(genbat::read_all());
+                    last_generic = Some(std::time::Instant::now());
+                }
+                let extra = genbat::not_already_listed(&list, &generic_list);
+                list.extend(extra);
                 #[cfg(debug_assertions)]
                 if let Some(p) = &log_path {
                     use std::io::Write;
@@ -171,6 +225,8 @@ fn main() {
                                 tracker.mark_offline(name, kind);
                             }
                             publish_now = true;
+                            // Pode ter sido ligado no cabo: aí ele sai do receptor e reaparece como aparelho USB.
+                            last_full = None;
                         }
                     }
                 }
@@ -179,23 +235,17 @@ fn main() {
     }
 
     let cpu_name = cpu::brand_name();
-    let mut cpu_load = sys::CpuLoad::default();
-
-    // `--demo` (só em debug): dados simulados para avaliar o visual sem precisar de um jogo.
-    #[cfg(debug_assertions)]
-    let demo = std::env::args().any(|a| a == "--demo");
-    #[cfg(not(debug_assertions))]
-    let demo = false;
     let t0 = std::time::Instant::now();
 
     ui::run(settings::load(), move || {
-        let g = gpu.as_ref().map(|g| g.stats()).unwrap_or_default();
+        let s = sensors.lock().unwrap().clone();
+        let g = s.gpu;
         let (fps_now, fps_desktop) = match if fps_ok { fps::foreground_fps() } else { None } {
             Some((f, desktop)) => (Some(f), desktop),
             None => (None, false),
         };
         let mut r = ui::Readings {
-            cpu: cpu.as_ref().and_then(|c| c.temperature()),
+            cpu: s.cpu_temp,
             gpu: g.temp,
             fps: fps_now,
             fps_desktop,
@@ -207,8 +257,8 @@ fn main() {
             gpu_vram_mb: g.vram_used_mb,
             gpu_core_mhz: g.core_mhz,
             gpu_mem_mhz: g.mem_mhz,
-            cpu_usage: cpu_load.usage(),
-            ram_mb: sys::ram_used_mb(),
+            cpu_usage: s.cpu_usage,
+            ram_mb: s.ram_mb,
         };
         if demo {
             let s = t0.elapsed().as_secs_f32();

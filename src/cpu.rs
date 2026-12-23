@@ -38,19 +38,57 @@ impl Cpu {
     }
 }
 
-/// Diagnóstico (`--cpu`): fabricante, modelo e resultado de cada backend.
+/// Diagnóstico (`--cpu` em debug e `--diag` no release): fabricante, modelo e resultado de cada backend.
+pub fn diagnose_text(modules_dir: &Path) -> String {
+    use std::fmt::Write as _;
+    let (f, m) = family_model();
+    let mut s = String::new();
+    let _ = writeln!(s, "fabricante={} marca={:?} família={:#x} modelo={:#x}", vendor(), brand(), f, m);
+    match std::fs::read_dir(modules_dir) {
+        Ok(rd) => {
+            let mut names: Vec<String> = rd
+                .flatten()
+                .map(|e| format!("{} ({} bytes)", e.file_name().to_string_lossy(), e.metadata().map_or(0, |m| m.len())))
+                .collect();
+            names.sort();
+            let _ = writeln!(s, "módulos do PawnIO: {}", if names.is_empty() { "nenhum".into() } else { names.join(", ") });
+        }
+        Err(e) => {
+            let _ = writeln!(s, "pasta de módulos ({}): {e}", modules_dir.display());
+        }
+    }
+    match Cpu::open(modules_dir) {
+        Ok(c) => {
+            let _ = writeln!(s, "backend automático: {:?} °C", c.temperature());
+        }
+        Err(e) => {
+            let _ = writeln!(s, "backend automático: {e}");
+        }
+    }
+    if vendor() == "AuthenticAMD" {
+        match AmdCpu::open(&modules_dir.join("AMDFamily17.bin")) {
+            Ok(c) => {
+                let raw = c.read_smn(SMN_THM_TCON_CUR_TMP);
+                let _ = writeln!(
+                    s,
+                    "AMD: THM_TCON_CUR_TMP bruto={} temperatura={:?} °C (deslocamento do Tctl aplicado: {})",
+                    raw.map_or("ilegível".into(), |r| format!("{r:#010x}")),
+                    c.temperature(),
+                    c.tctl_offset
+                );
+            }
+            Err(e) => {
+                let _ = writeln!(s, "AMD: {e}");
+            }
+        }
+    }
+    s
+}
+
+/// Diagnóstico (`--cpu`, só em debug): imprime o texto de `diagnose_text`.
 #[cfg(debug_assertions)]
 pub fn diagnose(modules_dir: &Path) {
-    let (f, m) = family_model();
-    println!("fabricante={} marca={:?} família={:#x} modelo={:#x}", vendor(), brand(), f, m);
-    match Cpu::open(modules_dir) {
-        Ok(c) => println!("backend automático: {:?} °C", c.temperature()),
-        Err(e) => println!("backend automático: {e}"),
-    }
-    match AmdCpu::open(&modules_dir.join("AMDFamily17.bin")) {
-        Ok(c) => println!("forçando AMD: {:?} °C", c.temperature()),
-        Err(e) => println!("forçando AMD: {e}"),
-    }
+    print!("{}", diagnose_text(modules_dir));
 }
 
 fn vendor() -> String {
@@ -142,7 +180,7 @@ impl AmdCpu {
 
     fn read_smn(&self, addr: u64) -> Option<u32> {
         unsafe {
-            let w = WaitForSingleObject(self.pci_mutex, 5000);
+            let w = WaitForSingleObject(self.pci_mutex, 500); // ocupado por outro monitor: fica para a próxima leitura
             if w != WAIT_OBJECT_0 && w != WAIT_ABANDONED {
                 return None;
             }

@@ -27,11 +27,39 @@ const DXGI: GUID = GUID::from_u128(0xCA11C036_0102_4A2D_A6AD_F03CFED5D3C9);
 const D3D9: GUID = GUID::from_u128(0x783ACA0A_790E_4D7F_8451_AA850511C6B9);
 const DXGI_PRESENT_START: u16 = 42;
 const D3D9_PRESENT: u16 = 1;
-const WINDOW_MS: u64 = 1000;
+/// Um segundo no relógio dos eventos (unidades de 100 ns).
+const SECOND: i64 = 10_000_000;
+/// Sem quadros novos por este tempo, o app parou de desenhar. Os eventos chegam em lotes de cerca de 1 s.
+const STALE_MS: u64 = 2000;
 
 static START: OnceLock<Instant> = OnceLock::new();
-static EVENTS: Mutex<Option<HashMap<u32, VecDeque<u64>>>> = Mutex::new(None);
+static EVENTS: Mutex<Option<HashMap<u32, Frames>>> = Mutex::new(None);
 static SESSION: Mutex<Option<u64>> = Mutex::new(None);
+
+/// Quadros recentes de um processo.
+#[derive(Default)]
+struct Frames {
+    /// Hora em que cada quadro foi apresentado, marcada pelo próprio Windows no evento.
+    times: VecDeque<i64>,
+    /// Quando o último chegou aqui, no relógio do app (ms).
+    seen: u64,
+}
+
+impl Frames {
+    fn add(&mut self, time: i64, now: u64) {
+        self.times.push_back(time);
+        self.seen = now;
+        while self.times.front().is_some_and(|&t| time - t >= SECOND) {
+            self.times.pop_front();
+        }
+    }
+
+    /// Quadros no último segundo, pela hora dos eventos. Contar pela hora de chegada falharia: como eles vêm em lotes
+    /// de cerca de 1 s, de vez em quando nenhum lote (ou dois) cairia dentro da janela.
+    fn fps(&self, now: u64) -> Option<u32> {
+        (now.saturating_sub(self.seen) <= STALE_MS && !self.times.is_empty()).then_some(self.times.len() as u32)
+    }
+}
 
 fn now_ms() -> u64 {
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
@@ -44,13 +72,8 @@ unsafe extern "system" fn on_event(rec: *mut EVENT_RECORD) {
     if !hit {
         return;
     }
-    let t = now_ms();
     if let Ok(mut g) = EVENTS.lock() {
-        let q = g.get_or_insert_with(HashMap::new).entry(h.ProcessId).or_default();
-        q.push_back(t);
-        while q.front().is_some_and(|&x| t.saturating_sub(x) > 2 * WINDOW_MS) {
-            q.pop_front();
-        }
+        g.get_or_insert_with(HashMap::new).entry(h.ProcessId).or_default().add(h.TimeStamp, now_ms());
     }
 }
 
@@ -163,9 +186,8 @@ fn fps_of(pid: u32) -> Option<u32> {
     let t = now_ms();
     let mut g = EVENTS.lock().ok()?;
     let map = g.as_mut()?;
-    map.retain(|_, q| q.back().is_some_and(|&x| t.saturating_sub(x) <= 2 * WINDOW_MS));
-    let n = map.get(&pid)?.iter().filter(|&&x| t.saturating_sub(x) <= WINDOW_MS).count() as u32;
-    (n > 0).then_some(n)
+    map.retain(|_, f| f.fps(t).is_some());
+    map.get(&pid)?.fps(t)
 }
 
 /// Diagnóstico: FPS de todos os processos que estão apresentando quadros.
@@ -173,11 +195,50 @@ pub fn all_fps() -> Vec<(u32, u32)> {
     let t = now_ms();
     let Ok(g) = EVENTS.lock() else { return vec![] };
     let Some(map) = g.as_ref() else { return vec![] };
-    let mut v: Vec<_> = map
-        .iter()
-        .map(|(&pid, q)| (pid, q.iter().filter(|&&x| t.saturating_sub(x) <= WINDOW_MS).count() as u32))
-        .filter(|&(_, n)| n > 0)
-        .collect();
+    let mut v: Vec<_> = map.iter().filter_map(|(&pid, f)| Some((pid, f.fps(t)?))).collect();
     v.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Entrega um lote com os quadros de `fps` apresentados entre `from` e `to` (ms), todos na hora `to`.
+    fn deliver(f: &mut Frames, fps: i64, from: u64, to: u64) {
+        let (from, to_ms) = (from as i64 * 10_000, to);
+        let mut n = (from * fps + SECOND - 1) / SECOND;
+        while n * SECOND / fps < to_ms as i64 * 10_000 {
+            f.add(n * SECOND / fps, to_ms);
+            n += 1;
+        }
+    }
+
+    #[test]
+    fn batched_events_give_a_steady_value() {
+        // Lotes a cada 1000 ms, lidos a cada 1013 ms (o relógio da janela atrasa um pouco): a leitura passa por todas
+        // as fases possíveis entre os dois e nunca pode ficar sem valor nem contar um lote em dobro.
+        for fps in [30, 60, 144, 300] {
+            let mut f = Frames::default();
+            let (mut delivered, mut now) = (0, 1500);
+            for _ in 0..200 {
+                while delivered + 1000 <= now {
+                    deliver(&mut f, fps, delivered, delivered + 1000);
+                    delivered += 1000;
+                }
+                let v = i64::from(f.fps(now).expect("ficou sem FPS no meio do jogo"));
+                assert!((v - fps).abs() <= 1, "{v} em vez de {fps}");
+                now += 1013;
+            }
+        }
+    }
+
+    #[test]
+    fn stops_showing_fps_when_the_game_stops_drawing() {
+        let mut f = Frames::default();
+        assert_eq!(f.fps(0), None);
+        deliver(&mut f, 60, 0, 1000);
+        assert!(f.fps(1900).is_some());
+        assert_eq!(f.fps(1000 + STALE_MS + 1), None);
+    }
 }

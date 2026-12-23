@@ -7,10 +7,11 @@
   #define AppVersion "0.0.0"
 #endif
 #define AppExe "sensoryx.exe"
+#define AppGuid "B7E0C1B2-5C1A-4F43-9E7B-5E4D3A1F2C10"
 #define Root ".."
 
 [Setup]
-AppId={{B7E0C1B2-5C1A-4F43-9E7B-5E4D3A1F2C10}
+AppId={{{#AppGuid}}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=PEDROTX SERVICES
@@ -57,7 +58,8 @@ Source: "{#Root}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [Run]
-Filename: "schtasks.exe"; Parameters: "/Create /TN ""{#AppName}"" /TR ""\""{app}\{#AppExe}\"""" /SC ONLOGON /RL HIGHEST /F"; Flags: runhidden; Tasks: autostart; StatusMsg: "Configurando início automático..."
+; O próprio programa cria a tarefa (sem o limite de 3 dias que o Windows põe por padrão).
+Filename: "{app}\{#AppExe}"; Parameters: "--autostart"; Flags: runhidden; Tasks: autostart; Check: MaySetAutostart; StatusMsg: "Configurando início automático..."
 ; shellexec: o programa exige administrador e esta linha roda sem elevação; o ShellExecute pede a elevação (UAC) em vez de falhar com o erro 740.
 Filename: "{app}\{#AppExe}"; Description: "Abrir o {#AppName}"; Flags: nowait postinstall skipifsilent shellexec
 ; Instalação silenciosa (usada pela atualização dentro do app): reabre o Sensoryx ao terminar.
@@ -73,6 +75,17 @@ const
   PawnUrl = 'https://github.com/namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe';
   PawnSha256 = '1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032';
   PawnSite = 'https://pawnio.eu';
+
+var
+  { Já havia um Sensoryx instalado quando este instalador começou. }
+  Updating: Boolean;
+
+{ Na atualização feita de dentro do programa, vale a opção "Iniciar com o Windows" das configurações: criar a tarefa
+  aqui religaria o início automático de quem o desligou. A tarefa de uma versão antiga é refeita pelo próprio programa. }
+function MaySetAutostart: Boolean;
+begin
+  Result := not (Updating and WizardSilent);
+end;
 
 function NeedsPawnIO: Boolean;
 begin
@@ -96,6 +109,7 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
 begin
+  Updating := RegKeyExists(HKA, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{{#AppGuid}}_is1');
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExe}', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Result := '';
 end;

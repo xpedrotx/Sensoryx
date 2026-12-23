@@ -5,7 +5,7 @@ Regras de ouro:
 - **Leia as regras de cada comunidade antes de postar.** Várias proíbem ou limitam autopromoção (por
   exemplo, exigem que você participe da comunidade antes, ou que o post venha com contexto e não só um link).
 - Diga **que você é o autor**. Nunca finja ser um usuário aleatório.
-- Não peça estrelas nem votos. Peça **feedback** e **testes** (principalmente em Ryzen e em outros periféricos).
+- Não peça estrelas nem votos. Peça **feedback** e **testes** (principalmente em outros processadores, placas de vídeo e periféricos).
 - Não use contas extras, trocas de estrelas ou qualquer coisa que simule interesse. O SignPath e as
   comunidades olham interesse **real**.
 - Responda os comentários. Um post respondido vale mais que dez sem resposta.
@@ -23,29 +23,29 @@ Em **About** (engrenagem na página principal do repositório):
 
 > **Sensoryx** — um monitor leve para a barra de tarefas do Windows 11: temperatura de CPU e GPU, FPS
 > do jogo e bateria do mouse/teclado/headset Logitech, tudo ao lado do relógio. Tem também um painel que
-> aparece sobre o jogo com um atalho. Feito em Rust, ~36 MB de memória, sem telemetria, código aberto (MIT).
+> aparece sobre o jogo com um atalho. Feito em Rust, ~40 MB de memória, sem telemetria, código aberto (MIT).
 >
-> Sou o autor. É a primeira versão e eu **preciso de testes** em Ryzen e em outros periféricos.
+> Sou o autor. O projeto é novo e eu **preciso de testes** em outros PCs e periféricos.
 > Download e código: https://github.com/xpedrotx/Sensoryx — site: https://sensoryx.com.br
 
 ## Texto para comunidades em português (ex.: grupos de PC gamer, Discord)
 
 > Fiz um programinha gratuito e de código aberto que mostra na barra de tarefas a temperatura da CPU e da
 > GPU, o FPS e a bateria do mouse/teclado/headset Logitech (e um painel de FPS que abre sobre o jogo com
-> um atalho). Sou o autor e queria **testes de quem tem Ryzen e outros periféricos** para saber o que quebra.
+> um atalho). Sou o autor e queria **testes em outros PCs e com outros periféricos** para saber o que quebra.
 > [captura de tela] Link: https://sensoryx.com.br
 
 ## Texto para comunidades em inglês (ex.: r/rust, r/pcmasterrace, r/Logitech)
 
 Adapte ao foco da comunidade; em r/rust fale da parte técnica, em r/pcmasterrace do uso.
 
-> **I made a small open-source taskbar monitor for Windows 11 (Rust, ~36 MB RAM)**
+> **I made a small open-source taskbar monitor for Windows 11 (Rust, ~40 MB RAM)**
 >
 > It shows CPU/GPU temperature, FPS and the battery level of Logitech mouse/keyboard/headset next to the
 > clock, plus an optional in-game overlay toggled by a hotkey (no injection: it is a transparent window).
 > CPU temperature goes through the PawnIO driver; FPS comes from ETW present events; battery from HID++ 2.0.
-> No telemetry. MIT licensed. I'm the author. It's v0.1.0, and I especially need testers on AMD Ryzen
-> and other Logitech devices.
+> No telemetry. MIT licensed. I'm the author. It's a young project, and I especially need testers with other
+> CPUs, GPUs and peripherals.
 > https://github.com/xpedrotx/Sensoryx
 
 Para r/rust, destaque o que for tecnicamente interessante (renderização por software com SDF numa janela

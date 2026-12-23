@@ -113,9 +113,9 @@ function Hero({ rel }) {
 }
 
 const FEATURES = [
-  { title: "Temperatura do processador", text: "Acompanhe o calor da CPU em tempo real, em processadores Intel e AMD Ryzen. O suporte a Ryzen ainda está em fase de testes.",
+  { title: "Temperatura do processador", text: "Acompanhe o calor da CPU em tempo real, em processadores Intel e AMD Ryzen.",
     icon: (<><rect x="7" y="7" width="10" height="10" rx="1.5" /><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3" /></>) },
-  { title: "Temperatura da placa de vídeo", text: "Veja a temperatura da sua placa de vídeo NVIDIA GeForce enquanto joga.",
+  { title: "Temperatura da placa de vídeo", text: "Veja o calor da sua placa de vídeo enquanto joga. Funciona com NVIDIA GeForce e AMD Radeon.",
     icon: (<><rect x="3" y="6" width="18" height="11" rx="2" /><circle cx="9" cy="11.5" r="2.5" /><path d="M15 9.5h3M15 13.5h3M6 20h12" /></>) },
   { title: "FPS dos jogos", text: "Saiba quantos quadros por segundo o seu jogo está rodando. Fora dos jogos, ele mostra a taxa de atualização do monitor, por exemplo 144 Hz.",
     icon: (<><path d="M4 18a8 8 0 1 1 16 0" /><path d="M12 18l4-6" /></>) },
@@ -192,7 +192,7 @@ function HowItWorks() {
   return (
     <Section id="como-funciona" title="Feito para não atrapalhar" sub="Ele só consulta o que precisa, na hora em que precisa.">
       <div className="grid">
-        <Card title="Leve de verdade">O programa usa cerca de 36 MB de memória e quase nenhum processamento. O instalador tem menos de 3 MB. A tela de configurações só abre quando você pede.</Card>
+        <Card title="Leve de verdade">O programa usa cerca de 40 MB de memória e quase nenhum processamento. O instalador tem menos de 3 MB. A tela de configurações só abre quando você pede.</Card>
         <Card title="Não mexe nos seus jogos">Ele não entra nos jogos nem altera nenhum programa. Só lê informações que o próprio Windows já fornece.</Card>
         <Card title="Um componente para ler a temperatura">Para medir a temperatura do processador, o Sensoryx instala um pequeno componente do sistema (driver) chamado <a href="https://github.com/namazso/PawnIO">PawnIO</a>, gratuito e de código aberto. O instalador baixa o componente do site oficial e confere se o arquivo está íntegro.</Card>
         <Card title="Aberto e transparente">O Sensoryx é gratuito, e todo o código está aberto no <a href={REPO_URL}>GitHub</a> para qualquer pessoa conferir.</Card>
@@ -241,10 +241,11 @@ function Download({ rel }) {
 }
 
 const FAQ = [
-  ["Ele deixa o PC ou os jogos mais lentos?", "Ele usa pouca memória (cerca de 36 MB) e quase nenhum processamento. Ainda não medimos o efeito dele em cada jogo, então, se notar qualquer diferença, conte para nós no GitHub."],
-  ["Funciona com placa de vídeo AMD ou Intel?", "A temperatura da placa de vídeo, por enquanto, só funciona com placas NVIDIA GeForce. O restante (processador, FPS e bateria) funciona com qualquer placa."],
-  ["E com processador AMD Ryzen?", "Já existe suporte, mas ainda não foi testado em um Ryzen de verdade. Se você tem um, ajude contando se funcionou, abrindo um relato no GitHub."],
-  ["Quais periféricos mostram a bateria?", "Mouses, teclados e headsets sem fio da Logitech. Testamos o headset G733 e o mouse PRO X2 SUPERSTRIKE. Outros modelos Logitech devem funcionar, mas ainda não foram conferidos. Aparelhos de outras marcas ainda não são compatíveis."],
+  ["Ele deixa o PC ou os jogos mais lentos?", "Ele usa pouca memória (cerca de 40 MB) e quase nenhum processamento. Ainda não medimos o efeito dele em cada jogo, então, se notar qualquer diferença, conte para nós no GitHub."],
+  ["Funciona com placa de vídeo AMD ou Intel?", "Com AMD, sim: testamos em uma Radeon RX 9060 XT, e a temperatura e o FPS apareceram certos. Em placas Intel ainda não testamos, então a temperatura pode não aparecer. O restante (processador, FPS e bateria) não depende da marca da placa. O painel no jogo mostra alguns detalhes a mais em placas NVIDIA, como o consumo de energia."],
+  ["E com processador AMD Ryzen?", "Sim. Testamos em um Ryzen 5 5500X3D, e a temperatura apareceu certa. Outros modelos devem funcionar do mesmo jeito. Se no seu não funcionar, conte para nós no GitHub."],
+  ["Quais periféricos mostram a bateria?", "Mouses, teclados e headsets sem fio da Logitech. Testamos o headset G733 e o mouse PRO X2 SUPERSTRIKE. Outros modelos Logitech devem funcionar, mas ainda não foram conferidos, e o headset G435 não informa a carga ao computador. De outras marcas, o Sensoryx tenta mostrar os aparelhos Bluetooth que informam a carga ao Windows, mas essa parte é nova e ainda não foi testada. Mouses e headsets de outras marcas que usam o próprio receptor USB ainda não são compatíveis."],
+  ["Preciso deixar o Logitech G HUB aberto?", "Não. O Sensoryx lê os aparelhos direto. A diferença aparece em alguns headsets, como o G733, que não informam a porcentagem exata da bateria: com o G HUB aberto, o Sensoryx mostra o mesmo número que ele. Com o G HUB fechado, mostra uma estimativa."],
   ["O FPS funciona em qualquer jogo?", "Funciona na grande maioria dos jogos para Windows (os que usam DirectX 9, 10, 11 ou 12). Alguns jogos que usam apenas Vulkan ou OpenGL ainda não aparecem."],
   ["Posso ser banido por usar em jogos online?", "O Sensoryx não mexe nos jogos nem coloca nada dentro deles. Mesmo assim, ainda não o testamos com programas anti-cheat, e alguns bloqueiam componentes de sistema de terceiros, como o PawnIO, que lê a temperatura do processador. Se você joga online com anti-cheat rígido, confira as regras do jogo ou deixe o Sensoryx fechado durante a partida."],
   ["Por que ele pede permissão de administrador?", "Para ler a temperatura do processador e o FPS, o Windows exige essa permissão. Se você marcar \"Iniciar com o Windows\", ele abre sozinho quando o PC liga, sem pedir de novo."],

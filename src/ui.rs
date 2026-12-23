@@ -73,6 +73,10 @@ thread_local! {
     static EMB: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
     /// O Windows recusou o modo avançado: não insiste, usa o modo normal.
     static EMB_FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A janela do modo normal tem algo para mostrar (falso no modo avançado, que usa a outra janela).
+    static BAR_WANTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Desde quando a barra de tarefas está coberta por outra janela.
+    static TASKBAR_COVERED_SINCE: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
 }
 
 unsafe extern "system" fn zorder_event(_hook: HWINEVENTHOOK, _event: u32, _hwnd: HWND, _id_object: i32, _id_child: i32, _thread: u32, _time: u32) {
@@ -161,7 +165,6 @@ pub fn run(settings: Settings, sample: impl FnMut() -> Readings + 'static) {
         });
 
         tick(hwnd);
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         SetTimer(Some(hwnd), TIMER_ID, 1000, None);
         SetTimer(Some(hwnd), ANIM_TIMER, 250, None);
         SetTimer(Some(hwnd), ZORDER_TIMER, 40, None); // reserva, caso um evento não chegue
@@ -274,17 +277,19 @@ unsafe fn tick(hwnd: HWND) {
         let mut g = a.try_borrow_mut().ok()?;
         let app = g.as_mut()?;
 
-        // A tela de configurações gravou o arquivo? Recarrega e reaplica o atalho.
+        // A tela de configurações gravou o arquivo? Recarrega e reaplica o atalho. Se ele estiver ocupado agora, ficam
+        // as configurações atuais e a leitura é refeita no próximo segundo.
         let m = crate::settings::mtime();
         if m != app.settings_mtime {
-            app.settings_mtime = m;
-            let new = crate::settings::load();
-            if (new.hotkey_mods, new.hotkey_vk) != (app.settings.hotkey_mods, app.settings.hotkey_vk) {
-                let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ID);
-                let _ = RegisterHotKey(Some(hwnd), HOTKEY_ID, HOT_KEY_MODIFIERS(new.hotkey_mods | MOD_NOREPEAT.0), new.hotkey_vk);
+            if let Some(new) = crate::settings::read() {
+                app.settings_mtime = m;
+                if (new.hotkey_mods, new.hotkey_vk) != (app.settings.hotkey_mods, app.settings.hotkey_vk) {
+                    let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ID);
+                    let _ = RegisterHotKey(Some(hwnd), HOTKEY_ID, HOT_KEY_MODIFIERS(new.hotkey_mods | MOD_NOREPEAT.0), new.hotkey_vk);
+                }
+                app.settings = new;
+                app.tray_text = None; // força redesenhar o ícone (unidade de temperatura)
             }
-            app.settings = new;
-            app.tray_text = None; // força redesenhar o ícone (unidade de temperatura)
         }
 
         let r = (app.sample)();
@@ -375,8 +380,9 @@ fn bar_lines(r: &Readings, cfg: &Settings) -> Vec<Vec<BarItem>> {
 /// Desenha a janela da barra de tarefas.
 unsafe fn draw_bar(hwnd: HWND, r: &Readings, cfg: &Settings, anim: f32) {
     let lines = bar_lines(r, cfg);
-    // Modo avançado (se ligado e aceito pelo Windows): desenha na janela filha da barra.
-    let emb = if cfg.bar_embed {
+    // Modo avançado (se ligado e aceito pelo Windows): desenha na janela filha da barra. Numa barra vertical o widget
+    // não cabe dentro dela.
+    let emb = if cfg.bar_embed && !is_vertical(taskbar().bar) {
         embedded_window()
     } else {
         release_embedded();
@@ -389,11 +395,16 @@ unsafe fn draw_bar(hwnd: HWND, r: &Readings, cfg: &Settings, anim: f32) {
         }
         None => (hwnd, false),
     };
+    BAR_WANTED.with(|w| w.set(!embedded && !lines.is_empty()));
     if lines.is_empty() {
         let _ = ShowWindow(target, SW_HIDE);
-    } else {
-        present_overlay(target, &lines, !taskbar_is_light(), anim, embedded);
+        return;
+    }
+    present_overlay(target, &lines, !taskbar_is_light(), anim, embedded);
+    if embedded {
         let _ = ShowWindow(target, SW_SHOWNOACTIVATE);
+    } else {
+        keep_above_taskbar(target); // é quem mostra a janela, ou a esconde se houver um app em tela cheia
     }
 }
 
@@ -512,41 +523,100 @@ fn taskbar_is_light() -> bool {
     r.is_ok() && v == 1
 }
 
-unsafe fn present_overlay(hwnd: HWND, lines: &[BarItemLine], light_text: bool, anim: f32, embedded: bool) {
-    // Geometria da barra: ancoramos à esquerda da área de notificação.
-    let tray = FindWindowW(w!("Shell_TrayWnd"), None).unwrap_or_default();
-    let mut tr = RECT::default();
-    let have_tray = !tray.0.is_null() && GetWindowRect(tray, &mut tr).is_ok();
-    if !have_tray {
-        let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        tr = RECT { left: 0, top: sh - 48, right: sw, bottom: sh };
-    }
-    let tray_h = (tr.bottom - tr.top).max(1);
-    let mut right = tr.right - 8;
-    if have_tray {
-        if let Ok(notify) = FindWindowExW(Some(tray), None, w!("TrayNotifyWnd"), None) {
-            let mut nr = RECT::default();
-            if GetWindowRect(notify, &mut nr).is_ok() && nr.left > tr.left {
-                right = nr.left - 8;
-            }
-        }
-    }
-
-    let font_px = (tray_h * 27 / 100).max(11);
-    let Some(canvas) = crate::panel::render_bar(lines, font_px, light_text, anim) else { return };
-    let x = right - canvas.w;
-    let y = tr.top + (tray_h - canvas.h) / 2;
-    if embedded && have_tray {
-        // Janela filha: a posição é relativa à área cliente da barra.
-        let mut pt = POINT { x, y };
-        let _ = ScreenToClient(tray, &mut pt);
-        blit_layered(hwnd, &canvas, pt.x, pt.y);
-    } else {
-        blit_layered(hwnd, &canvas, x, y);
-    }
+/// Onde está a barra de tarefas.
+struct Taskbar {
+    /// `None` = não há barra (o Explorer está reiniciando): `bar` é onde ela costuma ficar.
+    window: Option<HWND>,
+    bar: RECT,
+    /// Área de notificação (relógio e ícones).
+    notify: Option<RECT>,
+    /// Monitor onde a barra está.
+    screen: RECT,
 }
 
-/// Se a barra de tarefas ficou acima do widget na ordem das janelas, devolve o widget ao topo.
+unsafe fn taskbar() -> Taskbar {
+    let rect = |h: HWND| {
+        let mut r = RECT::default();
+        GetWindowRect(h, &mut r).is_ok().then_some(r)
+    };
+    let found = FindWindowW(w!("Shell_TrayWnd"), None).ok().and_then(|h| Some((h, rect(h)?)));
+    let Some((window, bar)) = found else {
+        let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        return Taskbar { window: None, bar: RECT { left: 0, top: h - 48, right: w, bottom: h }, notify: None, screen: RECT { left: 0, top: 0, right: w, bottom: h } };
+    };
+    let notify = FindWindowExW(Some(window), None, w!("TrayNotifyWnd"), None).ok().and_then(rect);
+    let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let screen = if GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY), &mut mi).as_bool() { mi.rcMonitor } else { bar };
+    Taskbar { window: Some(window), bar, notify, screen }
+}
+
+/// Barra de tarefas na lateral da tela (possível até o Windows 10).
+fn is_vertical(bar: RECT) -> bool {
+    bar.bottom - bar.top > bar.right - bar.left
+}
+
+/// Tamanho da letra: acompanha a altura da barra, sem crescer demais numa barra alargada pelo usuário.
+fn font_size(bar: RECT, dpi: u32) -> i32 {
+    let thickness = (bar.bottom - bar.top).min(bar.right - bar.left).min(72 * dpi.max(96) as i32 / 96);
+    (thickness * 27 / 100).max(11)
+}
+
+/// Canto superior esquerdo do widget: ao lado da área de notificação e centralizado na barra. Com a barra na vertical
+/// ele fica do lado de fora, embaixo.
+fn widget_position(t: &Taskbar, w: i32, h: i32) -> (i32, i32) {
+    const GAP: i32 = 8;
+    let bar = t.bar;
+    if is_vertical(bar) {
+        let x = if bar.left <= t.screen.left { bar.right + GAP } else { bar.left - w - GAP };
+        return (x, bar.bottom - h - GAP);
+    }
+    let right = t.notify.filter(|n| n.left > bar.left).map_or(bar.right, |n| n.left) - GAP;
+    (right - w, bar.top + (bar.bottom - bar.top - h) / 2)
+}
+
+unsafe fn present_overlay(hwnd: HWND, lines: &[BarItemLine], light_text: bool, anim: f32, embedded: bool) {
+    let t = taskbar();
+    let Some(canvas) = crate::panel::render_bar(lines, font_size(t.bar, GetDpiForSystem()), light_text, anim) else { return };
+    let (x, y) = widget_position(&t, canvas.w, canvas.h);
+    let mut pt = POINT { x, y };
+    if let (true, Some(bar)) = (embedded, t.window) {
+        // Janela filha: a posição é relativa à área cliente da barra.
+        let _ = ScreenToClient(bar, &mut pt);
+    }
+    blit_layered(hwnd, &canvas, pt.x, pt.y);
+}
+
+/// Quanto tempo a barra precisa ficar coberta para o widget sair junto (para ele não piscar se ela só trocar de lugar
+/// por um instante).
+const FULL_SCREEN_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// `true` quando um app em tela cheia (jogo, vídeo) está cobrindo a barra de tarefas. O Windows tira a barra do topo, e
+/// o widget do modo normal precisa sair junto, senão ficaria sozinho por cima do jogo.
+unsafe fn taskbar_covered() -> bool {
+    let Ok(tray) = FindWindowW(w!("Shell_TrayWnd"), None) else { return false };
+    if GetWindowLongW(tray, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 || is_in_sight(tray) {
+        TASKBAR_COVERED_SINCE.with(|t| t.set(None));
+        return false;
+    }
+    let since = TASKBAR_COVERED_SINCE.with(|t| {
+        let since = t.get().unwrap_or_else(std::time::Instant::now);
+        t.set(Some(since));
+        since
+    });
+    since.elapsed() >= FULL_SCREEN_DELAY
+}
+
+/// A barra está à vista, perto do relógio? Fora do topo ela pode continuar aparecendo (por exemplo, com o jogo em outro
+/// monitor), e aí o widget também fica.
+unsafe fn is_in_sight(tray: HWND) -> bool {
+    let t = taskbar();
+    let r = t.notify.unwrap_or(t.bar);
+    let shown = WindowFromPoint(POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 });
+    !shown.0.is_null() && GetAncestor(shown, GA_ROOT) == tray
+}
+
+/// Mantém o widget visível junto com a barra de tarefas: se ela ficou acima dele na ordem das janelas, devolve o widget
+/// ao topo; se um app em tela cheia cobriu a barra, esconde o widget até ela voltar.
 /// Só mexe na ordem quando preciso (sem disputar a posição com a barra a cada quadro).
 unsafe fn keep_above_taskbar(hwnd: HWND) {
     // Modo avançado: a janela é filha da barra; só garante que fique acima das irmãs (a camada
@@ -561,8 +631,18 @@ unsafe fn keep_above_taskbar(hwnd: HWND) {
             return;
         }
     }
-    if !IsWindowVisible(hwnd).as_bool() {
+    if !BAR_WANTED.with(|w| w.get()) {
         return;
+    }
+    let visible = IsWindowVisible(hwnd).as_bool();
+    if taskbar_covered() {
+        if visible {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+        return;
+    }
+    if !visible {
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
     let Ok(tray) = FindWindowW(w!("Shell_TrayWnd"), None) else { return };
     let mut h = GetWindow(hwnd, GW_HWNDPREV).unwrap_or_default();
@@ -673,5 +753,36 @@ impl Drop for Canvas {
     }
 }
 
-#[allow(dead_code)]
-fn _unused(_: PCWSTR) {}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCREEN: RECT = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+
+    fn bar(left: i32, top: i32, right: i32, bottom: i32, notify: Option<RECT>) -> Taskbar {
+        Taskbar { window: None, bar: RECT { left, top, right, bottom }, notify, screen: SCREEN }
+    }
+
+    #[test]
+    fn widget_sits_beside_the_notification_area() {
+        let t = bar(0, 1032, 1920, 1080, Some(RECT { left: 1710, top: 1032, right: 1920, bottom: 1080 }));
+        assert_eq!(widget_position(&t, 163, 32), (1710 - 8 - 163, 1040));
+        assert_eq!(font_size(t.bar, 96), 12);
+        assert!(!is_vertical(t.bar));
+        // Sem a área de notificação (Explorer reiniciando): no canto da barra.
+        assert_eq!(widget_position(&bar(0, 1032, 1920, 1080, None), 163, 32), (1920 - 8 - 163, 1040));
+    }
+
+    #[test]
+    fn vertical_taskbar_keeps_the_widget_small_and_on_screen() {
+        for (t, left_side) in [(bar(0, 0, 62, 1080, None), true), (bar(1858, 0, 1920, 1080, None), false)] {
+            assert!(is_vertical(t.bar));
+            assert_eq!(font_size(t.bar, 96), 16);
+            let (x, y) = widget_position(&t, 200, 40);
+            assert_eq!(x, if left_side { 70 } else { 1650 });
+            assert!(y > 0 && y + 40 < 1080);
+        }
+        // Alargada pelo usuário: a letra não cresce sem limite.
+        assert_eq!(font_size(bar(0, 0, 400, 1080, None).bar, 96), 19);
+    }
+}

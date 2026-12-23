@@ -1,7 +1,11 @@
 //! Configurações em `%APPDATA%\Sensoryx\settings.ini` (formato `chave = valor`).
 //! A tela de configurações grava este arquivo e o app em execução o relê quando ele muda.
 
-use std::{fs, path::PathBuf, time::SystemTime};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
 
 pub const MOD_ALT: u32 = 0x1;
 pub const MOD_CONTROL: u32 = 0x2;
@@ -56,7 +60,7 @@ pub struct Settings {
     pub bar_embed: bool,
     /// Mostrar temperaturas em °F.
     pub fahrenheit: bool,
-    /// Verificar atualizações ao abrir a tela de configurações (única chamada de rede do app).
+    /// Verificar atualizações ao abrir a tela de configurações (único acesso à internet do app).
     pub check_updates: bool,
 }
 
@@ -132,23 +136,43 @@ pub fn mtime() -> Option<SystemTime> {
     fs::metadata(path()?).ok()?.modified().ok()
 }
 
-/// Lê as configurações; cria o arquivo com os valores padrão se ele não existir.
-/// Valores inválidos são ignorados (fica o padrão).
+/// Lê as configurações; cria o arquivo com os valores padrão se ele não existir. Valores inválidos são ignorados
+/// (fica o padrão). `None` = o arquivo existe, mas não deu para ler agora (outro programa o está usando): nesse caso
+/// ele não é tocado.
+pub fn read() -> Option<Settings> {
+    path().map_or_else(|| Some(Settings::default()), |p| read_from(&p))
+}
+
+/// Como [`read`], mas insiste um pouco e, em último caso, usa os valores padrão.
 pub fn load() -> Settings {
-    let mut s = Settings::default();
-    let Some(p) = path() else { return s };
-    match fs::read_to_string(&p) {
-        Ok(t) => apply(&mut s, &t),
-        Err(_) => {
-            let _ = save(&s);
+    for _ in 0..5 {
+        if let Some(s) = read() {
+            return s;
         }
+        std::thread::sleep(Duration::from_millis(50));
     }
-    s
+    Settings::default()
+}
+
+fn read_from(p: &Path) -> Option<Settings> {
+    let mut s = Settings::default();
+    match fs::read(p) {
+        // Um acento gravado por um editor antigo (fora do UTF-8) não pode custar as configurações do usuário.
+        Ok(bytes) => apply(&mut s, &String::from_utf8_lossy(&bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let _ = save_to(p, &s);
+        }
+        Err(_) => return None,
+    }
+    Some(s)
 }
 
 /// Grava o arquivo completo, com comentários.
 pub fn save(s: &Settings) -> std::io::Result<()> {
-    let p = path().ok_or_else(|| std::io::Error::other("APPDATA indisponível"))?;
+    save_to(&path().ok_or_else(|| std::io::Error::other("APPDATA indisponível"))?, s)
+}
+
+fn save_to(p: &Path, s: &Settings) -> std::io::Result<()> {
     if let Some(dir) = p.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -182,7 +206,7 @@ bar_icons = {}
 bar_embed = {}
 ; Temperaturas em Fahrenheit
 fahrenheit = {}
-; Verificar atualizacoes ao abrir a tela de configuracoes (unica chamada de rede do app)
+; Verificar atualizacoes ao abrir a tela de configuracoes (unico acesso a internet do app)
 check_updates = {}
 ",
         s.hotkey,
@@ -202,7 +226,13 @@ check_updates = {}
         b(s.fahrenheit),
         b(s.check_updates),
     );
-    fs::write(p, text)
+    // Grava à parte e troca de uma vez: o app em execução nunca lê um arquivo pela metade.
+    let tmp = p.with_extension("ini.tmp");
+    fs::write(&tmp, &text)?;
+    fs::rename(&tmp, p).or_else(|_| {
+        let _ = fs::remove_file(&tmp);
+        fs::write(p, &text)
+    })
 }
 
 /// Aplica uma chave. Devolve `false` se a chave ou o valor forem inválidos.
@@ -260,7 +290,7 @@ pub fn set(s: &mut Settings, key: &str, v: &str) -> bool {
 }
 
 fn apply(s: &mut Settings, text: &str) {
-    for line in text.lines() {
+    for line in text.trim_start_matches('\u{feff}').lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with(';') || line.starts_with('#') {
             continue;
@@ -357,6 +387,65 @@ mod tests {
         assert_eq!(s.overlay_corner, Corner::BottomRight);
         assert_eq!((s.overlay_scale, s.overlay_opacity), (150, 60));
         assert!(!s.bar_gpu && s.fahrenheit);
+    }
+
+    /// Pasta temporária só deste teste, apagada no fim.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("sensoryx-teste-{}-{name}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn missing_file_is_created_with_the_defaults() {
+        let dir = TempDir::new("novo");
+        let p = dir.0.join("Sensoryx").join("settings.ini");
+        assert!(read_from(&p).unwrap().bar_cpu);
+        assert!(fs::read_to_string(&p).unwrap().contains("hotkey = Ctrl+Shift+F10"));
+        assert!(!p.with_extension("ini.tmp").exists());
+    }
+
+    #[test]
+    fn saved_settings_are_read_back() {
+        let dir = TempDir::new("grava");
+        let p = dir.0.join("settings.ini");
+        let mut s = Settings { bar_embed: true, bar_icons: true, overlay_scale: 130, ..Default::default() };
+        save_to(&p, &s).unwrap();
+        s.overlay_scale = 140;
+        save_to(&p, &s).unwrap(); // por cima do que já existe
+        let r = read_from(&p).unwrap();
+        assert!(r.bar_embed && r.bar_icons && r.overlay_scale == 140);
+    }
+
+    #[test]
+    fn file_edited_outside_the_app_never_loses_the_user_settings() {
+        let dir = TempDir::new("editado");
+        let p = dir.0.join("settings.ini");
+        // Bloco de notas com "ANSI" (o 0xE3 é um "ã" fora do UTF-8) e, depois, com a marca do UTF-8 no começo.
+        for text in [&b"; configura\xE7\xE3o\r\nbar_embed = true\r\n"[..], &b"\xEF\xBB\xBFbar_embed = true\r\n"[..]] {
+            fs::write(&p, text).unwrap();
+            assert!(read_from(&p).unwrap().bar_embed);
+            assert_eq!(fs::read(&p).unwrap(), text, "o arquivo do usuário não pode ser trocado");
+        }
+    }
+
+    #[test]
+    fn unreadable_file_is_reported_instead_of_replaced() {
+        let dir = TempDir::new("ocupado");
+        let p = dir.0.join("settings.ini");
+        fs::create_dir(&p).unwrap(); // existe, mas não dá para ler como arquivo
+        assert!(read_from(&p).is_none());
+        assert!(p.is_dir());
     }
 
     #[test]

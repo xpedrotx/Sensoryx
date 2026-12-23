@@ -7,7 +7,7 @@ use crate::settings::Settings;
 use crate::ui::{Canvas, Readings};
 use std::{ffi::c_void, mem::size_of, ptr::null_mut};
 use windows::{
-    core::w,
+    core::{w, PCWSTR},
     Win32::{Foundation::*, Graphics::Gdi::*},
 };
 
@@ -642,11 +642,12 @@ fn create_dib(screen: HDC, w: i32, h: i32) -> Option<(HBITMAP, *mut u32)> {
 
 /// Cria a fonte; se a "Segoe UI Variable" não existir (Windows anterior ao 11), cai na "Segoe UI".
 fn make_font(dc: HDC, px: i32, weight: i32, display: bool) -> Font {
+    let first = if display { w!("Segoe UI Variable Display") } else { w!("Segoe UI Variable Text") };
+    make_font_from(dc, px, weight, [first, w!("Segoe UI")])
+}
+
+fn make_font_from(dc: HDC, px: i32, weight: i32, faces: [PCWSTR; 2]) -> Font {
     unsafe {
-        let faces = [
-            if display { w!("Segoe UI Variable Display") } else { w!("Segoe UI Variable Text") },
-            w!("Segoe UI"),
-        ];
         let mut best = None;
         for face in faces {
             let h = CreateFontW(-px, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, face);
@@ -836,5 +837,65 @@ pub fn render_bar(lines: &[Vec<BarItem>], font_px: i32, light_text: bool, anim: 
         release_meas(meas);
         ReleaseDC(None, screen);
         Some(Canvas { dc: out_dc, bmp: out_bmp, old: out_old, w: width, h: height })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS};
+
+    fn gdi_objects() -> u32 {
+        unsafe { GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) }
+    }
+
+    fn sample_readings() -> Readings {
+        let dev = |kind, percent, charging, online| crate::hidpp::Battery { name: format!("{kind:?}"), kind, percent, charging, online };
+        Readings {
+            cpu: Some(45),
+            gpu: Some(50),
+            fps: Some(120),
+            gpu_name: "NVIDIA GeForce RTX 5060".into(),
+            gpu_usage: Some(40),
+            batteries: vec![dev(Kind::Mouse, Some(73), false, true), dev(Kind::Headset, Some(20), true, true), dev(Kind::Keyboard, None, false, false)],
+            ..Default::default()
+        }
+    }
+
+    /// O app redesenha a cada segundo, por dias: qualquer objeto gráfico esquecido em cada desenho derruba o
+    /// programa quando chega ao limite do Windows (10 mil por processo).
+    ///
+    /// Os dois casos ficam no mesmo teste porque a contagem é do processo inteiro (testes rodam em paralelo).
+    #[test]
+    fn drawing_does_not_leak_gdi_objects() {
+        const N: u32 = 40;
+        let m = model(&sample_readings(), &[100, 120, 110], &Settings::default());
+        let draw = || {
+            let bar = [vec![
+                BarItem::Text("CPU 45°C".into()),
+                BarItem::Device { kind: Kind::Mouse, percent: Some(73), charging: true, online: true },
+            ]];
+            render(&m, 1.0, 90, 0.3).expect("painel");
+            render_bar(&bar, 13, true, 0.3).expect("barra");
+        };
+        draw(); // aquece os caches do GDI
+        let before = gdi_objects();
+        (0..N).for_each(|_| draw());
+        let after = gdi_objects();
+        assert!(after <= before + 2, "painel e barra: {before} -> {after} objetos GDI em {N} desenhos");
+
+        // Windows 10: a "Segoe UI Variable" não existe, e a primeira fonte tentada é descartada.
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            let before = gdi_objects();
+            for _ in 0..N {
+                let f = make_font_from(dc, 13, 600, [w!("Fonte Que Nao Existe 123"), w!("Segoe UI")]);
+                SelectObject(dc, GetStockObject(SYSTEM_FONT));
+                let _ = DeleteObject(f.h.into());
+            }
+            let after = gdi_objects();
+            let _ = DeleteDC(dc);
+            assert!(after <= before + 2, "fonte de reserva: {before} -> {after} objetos GDI em {N} fontes");
+        }
     }
 }

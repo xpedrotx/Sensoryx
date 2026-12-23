@@ -5,8 +5,8 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::Read,
-    os::windows::process::CommandExt,
-    path::PathBuf,
+    os::windows::{fs::OpenOptionsExt, process::CommandExt},
+    path::Path,
     process::Command,
     sync::mpsc::Sender,
     time::{Duration, Instant},
@@ -46,8 +46,7 @@ pub fn validate_url(url: &str, repo: &str) -> Result<String, String> {
     Ok(name.to_string())
 }
 
-pub fn sha256_hex(path: &PathBuf) -> std::io::Result<String> {
-    let mut f = fs::File::open(path)?;
+fn sha256_hex(mut f: &fs::File) -> std::io::Result<String> {
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 1 << 16];
     loop {
@@ -58,6 +57,18 @@ pub fn sha256_hex(path: &PathBuf) -> std::io::Result<String> {
         h.update(&buf[..n]);
     }
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Confere o SHA-256 do arquivo e devolve o próprio arquivo aberto. Enquanto ele estiver aberto, o Windows não deixa
+/// ninguém alterá-lo, trocá-lo ou apagá-lo: o que foi conferido é o que será executado (com privilégio de administrador).
+fn verify(path: &Path, expected_sha256: &str) -> Result<fs::File, String> {
+    const FILE_SHARE_READ: u32 = 1;
+    let read = |e: std::io::Error| format!("não foi possível ler o arquivo: {e}");
+    let file = fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(path).map_err(read)?;
+    if !sha256_hex(&file).map_err(read)?.eq_ignore_ascii_case(expected_sha256) {
+        return Err("o hash SHA-256 não confere: o arquivo foi descartado por segurança".into());
+    }
+    Ok(file)
 }
 
 /// Baixa (com `curl.exe`, que acompanha o Windows 10/11), confere o hash e executa o instalador.
@@ -112,14 +123,13 @@ pub fn download_and_install(url: &str, expected_sha256: &str, size: u64, tx: &Se
     let _ = tx.send(Progress::Percent(100));
 
     let _ = tx.send(Progress::Verifying);
-    match sha256_hex(&file) {
-        Ok(h) if h.eq_ignore_ascii_case(expected_sha256) => {}
-        Ok(_) => {
+    let _locked = match verify(&file, expected_sha256) {
+        Ok(f) => f,
+        Err(e) => {
             let _ = fs::remove_file(&file);
-            return fail(tx, "o hash SHA-256 não confere: o arquivo foi descartado por segurança");
+            return fail(tx, &e);
         }
-        Err(e) => return fail(tx, &format!("não foi possível ler o arquivo: {e}")),
-    }
+    };
 
     let _ = tx.send(Progress::Installing);
     // /SILENT: sem assistente; o instalador fecha o Sensoryx em execução e o reabre ao terminar.
@@ -155,10 +165,21 @@ mod tests {
     }
 
     #[test]
-    fn sha256_matches_known_vector() {
-        let p = std::env::temp_dir().join("sensoryx_sha_test.bin");
+    fn verified_file_can_run_but_not_be_replaced() {
+        let dir = std::env::temp_dir().join(format!("sensoryx-teste-{}-hash", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("abc.bin");
         fs::write(&p, b"abc").unwrap();
-        assert_eq!(sha256_hex(&p).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-        let _ = fs::remove_file(&p);
+        assert!(verify(&p, "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD").is_ok());
+        assert!(verify(&p, &"0".repeat(64)).is_err());
+
+        let exe = dir.join("where.exe");
+        fs::copy(r"C:\Windows\System32\where.exe", &exe).unwrap();
+        let hash = sha256_hex(&fs::File::open(&exe).unwrap()).unwrap();
+        let locked = verify(&exe, &hash).unwrap();
+        assert!(fs::write(&exe, b"x").is_err() && fs::remove_file(&exe).is_err() && fs::rename(&p, &exe).is_err());
+        assert!(Command::new(&exe).arg("/?").output().unwrap().status.success());
+        drop(locked);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

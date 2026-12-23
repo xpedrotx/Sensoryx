@@ -41,7 +41,14 @@ A lista completa de dependências transitivas está em `Cargo.lock`.
 O G733 informa só a tensão da bateria. A conversão para porcentagem usa pontos de calibração (tensão em mV e
 porcentagem) da família G633/G733 publicados pelo projeto HeadsetControl
 (https://github.com/Sapd/HeadsetControl), conferidos contra o G HUB num aparelho real. Só esses números
-de calibração foram usados, como dados; nenhum código desse projeto faz parte do Sensoryx.
+de calibração foram usados, como dados; nenhum código desse projeto faz parte do Sensoryx. A curva usada enquanto
+o headset carrega foi medida neste projeto, num aparelho real, e não vem de terceiros.
+
+## Logitech G HUB
+
+Quando o G HUB está aberto no PC do usuário, o Sensoryx consulta nele a porcentagem da bateria dos aparelhos Logitech.
+É só leitura, dentro do próprio computador, e nenhum arquivo do G HUB é distribuído com o Sensoryx. Logitech, G HUB e os
+nomes dos aparelhos são marcas da Logitech, que não tem vínculo com este projeto.
 
 ## Microsoft Edge WebView2 Runtime
 
